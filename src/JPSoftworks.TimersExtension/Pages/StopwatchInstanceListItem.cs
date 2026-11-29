@@ -169,6 +169,7 @@ internal sealed partial class StopwatchInstanceListItem : ListItem, IDisposable
                 break;
         }
 
+        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._stopwatch.Id)));
         var deleteCommand = new DeleteStopwatchCommand(this._stopwatch.Id, this._scheduler);
         var confirmedDeleteCommand = new DeletionConfirmationCommand(
             deleteCommand,

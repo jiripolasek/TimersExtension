@@ -214,6 +214,10 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
                 break;
         }
 
+        var stopwatchWindow = new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._stopwatch.Id));
+        items.Add(new ListItem(stopwatchWindow));
+        shortcutCommands.Add(stopwatchWindow);
+
         var deleteCommand = new DeleteStopwatchCommand(this._stopwatch.Id, this._scheduler, StopwatchIndexPage.PageId,
             NavigationMode.GoBack);
         var confirmedDeleteCommand = new DeletionConfirmationCommand(

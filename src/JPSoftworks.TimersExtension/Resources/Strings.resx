@@ -625,4 +625,46 @@ Finished at {1}</value>
   <data name="Toast.StoppedTimerFormat" xml:space="preserve">
     <value>Stopped {0}</value>
   </data>
+  <data name="Action.ShowCountdownWindow" xml:space="preserve">
+    <value>Show countdown window</value>
+  </data>
+  <data name="Window.CountdownTitle" xml:space="preserve">
+    <value>Timer countdown</value>
+  </data>
+  <data name="Action.ShowStopwatchWindow" xml:space="preserve">
+    <value>Show stopwatch window</value>
+  </data>
+  <data name="Action.FullScreen" xml:space="preserve">
+    <value>Full screen</value>
+  </data>
+  <data name="Action.ExitFullScreen" xml:space="preserve">
+    <value>Exit full screen</value>
+  </data>
+  <data name="Action.Close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="Action.AlwaysOnTop" xml:space="preserve">
+    <value>Always on top</value>
+  </data>
+  <data name="Action.OpenCommandPalette" xml:space="preserve">
+    <value>Open Command Palette</value>
+  </data>
+  <data name="Window.CommandPaletteUnavailable" xml:space="preserve">
+    <value>Command Palette could not be opened. Check that it is enabled in PowerToys.</value>
+  </data>
+  <data name="Setting.CountdownProgress.Title" xml:space="preserve">
+    <value>Progress bar direction</value>
+  </data>
+  <data name="Setting.CountdownProgress.Description" xml:space="preserve">
+    <value>Set the default for floating timer windows.</value>
+  </data>
+  <data name="Setting.CountdownProgress.Drain" xml:space="preserve">
+    <value>Drain as time elapses</value>
+  </data>
+  <data name="Setting.CountdownProgress.Fill" xml:space="preserve">
+    <value>Fill as time elapses</value>
+  </data>
+  <data name="Action.UseDefaultProgressDirection" xml:space="preserve">
+    <value>Use default</value>
+  </data>
 </root>

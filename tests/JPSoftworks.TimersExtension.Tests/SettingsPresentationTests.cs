@@ -4,6 +4,7 @@
 //
 // ------------------------------------------------------------
 
+using System.IO;
 using JPSoftworks.TimersExtension.Services;
 
 namespace JPSoftworks.TimersExtension.Tests;
@@ -22,5 +23,29 @@ public sealed class SettingsPresentationTests
     public void ShouldShowTimerSecondsHonorsThreshold(string mode, double seconds, bool expected)
     {
         Assert.Equal(expected, SettingsManager.ShouldShowTimerSeconds(mode, TimeSpan.FromSeconds(seconds)));
+    }
+
+    [Fact]
+    public void CountdownProgressDefaultsToDrainAndPersistsFill()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{"jpsoftworks.timersextension.ConfirmClearAll":"false"}""");
+            var settings = new SettingsManager(path);
+            Assert.False(settings.FillCountdownProgress);
+            Assert.False(settings.ConfirmClearAll);
+
+            settings.Settings.Update("""{"jpsoftworks.timersextension.FillCountdownProgress":"fill"}""");
+            settings.SaveSettings();
+
+            var reloaded = new SettingsManager(path);
+            Assert.True(reloaded.FillCountdownProgress);
+            Assert.False(reloaded.ConfirmClearAll);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }

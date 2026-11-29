@@ -151,6 +151,7 @@ internal sealed partial class TimerInstanceListItem : ListItem, IDisposable
             this.MoreCommands =
             [
                 .. actions,
+                new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._timer.Id)),
                 .. AddTimerTimeCommand.CreateMenuGroup(this._timer.Id, state, this._scheduler),
                 new CommandContextItem(confirmedDeleteCommand) { RequestedShortcut = Chords.Delete }
             ];

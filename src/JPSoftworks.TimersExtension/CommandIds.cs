@@ -9,6 +9,7 @@ namespace JPSoftworks.TimersExtension;
 internal static class CommandIds
 {
     public const string Provider = "JPSoftworks.CmdPal.TimersExtension";
+    public const string CommandPaletteRoot = "x-cmdpal://";
     public const string TimersTopLevel = Provider + ".topLevel.timers";
     public const string StopwatchesTopLevel = Provider + ".topLevel.stopwatches";
     public const string TimerCreatePage = Provider + ".page.timer.create";
@@ -29,6 +30,8 @@ internal static class CommandIds
     private const string HomeTimerTemplatePrefix = Provider + ".topLevel.timer.template.";
     private const string TimerDetailPrefix = Provider + ".page.timer.detail.";
     private const string StopwatchDetailPrefix = Provider + ".page.stopwatch.detail.";
+    private const string TimerDetailLinkPrefix = Provider + ".link.timer.detail.";
+    private const string StopwatchDetailLinkPrefix = Provider + ".link.stopwatch.detail.";
 
     public static string TimerTemplate(Guid templateId) => TimerTemplatePrefix + templateId.ToString("N");
 
@@ -37,6 +40,17 @@ internal static class CommandIds
     public static string TimerDetail(Guid timerId) => TimerDetailPrefix + timerId.ToString("N");
 
     public static string StopwatchDetail(Guid stopwatchId) => StopwatchDetailPrefix + stopwatchId.ToString("N");
+
+    public static string TimerDetailLink(Guid timerId) => TimerDetailLinkPrefix + timerId.ToString("N");
+
+    public static string StopwatchDetailLink(Guid stopwatchId) => StopwatchDetailLinkPrefix + stopwatchId.ToString("N");
+
+    public static string CreateCommandPaletteLink(string packageFamilyName, string commandId)
+    {
+        // CmdPal uses the package family, Application Id, and AppExtension Id from Package.appxmanifest.
+        var providerId = Uri.EscapeDataString(packageFamilyName + "!App!ID");
+        return $"{CommandPaletteRoot}commands/{providerId}/{Uri.EscapeDataString(commandId)}";
+    }
 
     public static bool TryGetTimerTemplateId(string id, out Guid templateId)
     {
@@ -55,6 +69,12 @@ internal static class CommandIds
     {
         return TryParseGuidSuffix(id, StopwatchDetailPrefix, out stopwatchId);
     }
+
+    public static bool TryGetTimerDetailLinkId(string id, out Guid timerId) =>
+        TryParseGuidSuffix(id, TimerDetailLinkPrefix, out timerId);
+
+    public static bool TryGetStopwatchDetailLinkId(string id, out Guid stopwatchId) =>
+        TryParseGuidSuffix(id, StopwatchDetailLinkPrefix, out stopwatchId);
 
     private static bool TryParseGuidSuffix(string id, string prefix, out Guid value)
     {

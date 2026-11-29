@@ -54,6 +54,15 @@ internal sealed class SettingsManager : JsonSettingsManager
         Strings.Setting_AnimatedTimerIcons_Description,
         false);
 
+    private readonly ChoiceSetSetting _countdownProgress = new(
+        Namespaced(nameof(FillCountdownProgress)),
+        Strings.Setting_CountdownProgress_Title,
+        Strings.Setting_CountdownProgress_Description,
+        [
+            new ChoiceSetSetting.Choice(Strings.Setting_CountdownProgress_Drain, "drain"),
+            new ChoiceSetSetting.Choice(Strings.Setting_CountdownProgress_Fill, "fill")
+        ]) { IgnoreUnknownValue = true };
+
     private readonly ToggleSetting _confirmDeletion = new(
         Namespaced(nameof(ConfirmDeletion)),
         Strings.Setting_ConfirmDeletion_Title,
@@ -93,18 +102,26 @@ internal sealed class SettingsManager : JsonSettingsManager
 
     public bool AnimatedTimerIcons => this._animatedTimerIcons.Value;
 
+    public bool FillCountdownProgress => this._countdownProgress.Value == "fill";
+
     public bool ConfirmDeletion => this._confirmDeletion.Value;
 
     public bool ConfirmClearAll => this._confirmClearAll.Value;
 
     public SettingsManager()
+        : this(SettingsJsonPath())
     {
-        this.FilePath = SettingsJsonPath();
+    }
+
+    internal SettingsManager(string filePath)
+    {
+        this.FilePath = filePath;
 
         this.Settings.Add(this._alarmSound);
         this.Settings.Add(this._alarmVolume);
         this.Settings.Add(this._timerSeconds);
         this.Settings.Add(this._animatedTimerIcons);
+        this.Settings.Add(this._countdownProgress);
         this.Settings.Add(this._confirmDeletion);
         this.Settings.Add(this._confirmClearAll);
 
