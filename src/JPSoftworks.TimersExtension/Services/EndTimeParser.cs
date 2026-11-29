@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 
 namespace JPSoftworks.TimersExtension.Services;
 
-internal static class EndTimeParser
+internal static partial class EndTimeParser
 {
     public static bool TryGetDuration(
         string input,
@@ -21,12 +21,13 @@ internal static class EndTimeParser
     {
         duration = TimeSpan.Zero;
         endTime = default;
-        input = DurationParser.NormalizeDigits(input.Trim());
+        input = input.Trim();
+        var normalized = DurationParser.NormalizeTimingCharacters(input);
 
         TimeOnly time;
-        if (LooksLikeCompactTime(input))
+        if (LooksLikeCompactTime(normalized))
         {
-            if (!int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out var compactTime)
+            if (!int.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out var compactTime)
                 || compactTime / 100 >= 24 || compactTime % 100 >= 60)
             {
                 return false;
@@ -34,8 +35,9 @@ internal static class EndTimeParser
 
             time = new TimeOnly(compactTime / 100, compactTime % 100);
         }
-        else if (!TryParseClockTime(input, CultureInfo.CurrentCulture, out time)
-                 && !TryParseClockTime(input, CultureInfo.InvariantCulture, out time))
+        else if (!TryParseClockTime(input, normalized, CultureInfo.CurrentCulture, out time)
+                 && !TryParseClockTime(input, normalized, CultureInfo.CurrentUICulture, out time)
+                 && !TryParseClockTime(input, normalized, CultureInfo.InvariantCulture, out time))
         {
             return false;
         }
@@ -88,33 +90,63 @@ internal static class EndTimeParser
 
     internal static bool LooksLikeClockTime(string input)
     {
-        input = DurationParser.NormalizeDigits(input.Trim());
-        if (LooksLikeCompactTime(input)
-            || TimeOnly.TryParse(input, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out _)
-            || TimeOnly.TryParse(input, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _))
+        input = input.Trim();
+        var normalized = DurationParser.NormalizeTimingCharacters(input);
+        if (LooksLikeCompactTime(normalized)
+            || TryParseClockTime(input, normalized, CultureInfo.CurrentCulture, out _)
+            || TryParseClockTime(input, normalized, CultureInfo.CurrentUICulture, out _)
+            || TryParseClockTime(input, normalized, CultureInfo.InvariantCulture, out _))
         {
             return true;
         }
 
+        // Qualifiers signal clock intent without making an approximate time schedulable.
+        var qualifier = ClockQualifierPattern().Match(normalized);
+        if (qualifier.Success)
+        {
+            normalized = normalized[qualifier.Length..];
+            if (normalized.Length == 0 || char.IsAsciiDigit(normalized[0]))
+            {
+                return true;
+            }
+        }
+
         var format = CultureInfo.CurrentCulture.DateTimeFormat;
-        var designators = string.Join('|', new[] { format.AMDesignator, format.PMDesignator, "AM", "PM" }
-            .Where(static value => !string.IsNullOrWhiteSpace(value)).Select(Regex.Escape));
-        var separator = $"(?:[:.]|{Regex.Escape(format.TimeSeparator)})";
-        var clock = $@"\d+\s*{separator}\s*\d+(?:\s*{separator}\s*\d+)?";
-        return Regex.IsMatch(input, $@"^(?:(?:{designators})\s*)?{clock}(?:\s*(?:{designators}))?$",
-            RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+        var uiFormat = CultureInfo.CurrentUICulture.DateTimeFormat;
+        var designators = new[]
+        {
+            format.AMDesignator, format.PMDesignator, uiFormat.AMDesignator, uiFormat.PMDesignator, "AM", "PM"
+        };
+        return designators.Any(value => !string.IsNullOrWhiteSpace(value)
+                                       && normalized.StartsWith(value, StringComparison.OrdinalIgnoreCase)
+                                       && (normalized.Length == value.Length || char.IsWhiteSpace(normalized[value.Length])
+                                                                            || char.IsAsciiDigit(normalized[value.Length])));
     }
+
+    private static bool TryParseClockTime(string input, string normalized, CultureInfo culture, out TimeOnly time) =>
+        TryParseClockTime(input, culture, out time)
+        || (input != normalized && TryParseClockTime(normalized, culture, out time));
 
     private static bool TryParseClockTime(string input, CultureInfo culture, out TimeOnly time)
     {
         const DateTimeStyles styles = DateTimeStyles.AllowWhiteSpaces;
+        const DateTimeStyles dateStyles = styles | DateTimeStyles.NoCurrentDateDefault;
+        // DateTime distinguishes midnight from an accepted 24:00 rollover.
+        if (TimeOnly.TryParse(input, culture, styles, out time))
+        {
+            return time != TimeOnly.MinValue || !DateTime.TryParse(input, culture, dateStyles, out var date)
+                                             || date.Date == DateTime.MinValue;
+        }
 
-        // Parsing with a date distinguishes midnight from a 24:00 rollover.
-        return TimeOnly.TryParse(input, culture, styles, out time)
-               && (time != TimeOnly.MinValue
-                   || !DateTime.TryParse(input, culture, styles | DateTimeStyles.NoCurrentDateDefault, out var date)
-                   || date.Date == DateTime.MinValue);
+        var format = culture.DateTimeFormat;
+        string[] patterns = [format.ShortTimePattern, format.LongTimePattern];
+        return TimeOnly.TryParseExact(input, patterns, culture, styles, out time)
+               && (time != TimeOnly.MinValue || !DateTime.TryParseExact(input, patterns, culture, dateStyles, out var exactDate)
+                                             || exactDate.Date == DateTime.MinValue);
     }
 
     private static bool LooksLikeCompactTime(string input) => input.Length is 3 or 4 && input.All(char.IsDigit);
+
+    [GeneratedRegex(@"^(?:about|around|approximately|approx\.?)(?:\s+|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClockQualifierPattern();
 }

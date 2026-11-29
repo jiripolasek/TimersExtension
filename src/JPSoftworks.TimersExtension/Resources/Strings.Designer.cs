@@ -1025,7 +1025,7 @@ namespace JPSoftworks.TimersExtension.Resources {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to ^(?:(?&lt;name&gt;.*?)\s+)?(?:until|at)\s+(?&lt;time&gt;.+)$.
+        ///   Looks up a localized string similar to ^(?:(?:(?&lt;name&gt;.*?)\s+)?until|(?:(?&lt;name&gt;.*?)\s+)?(?&lt;ambiguous&gt;at))(?:\s+(?&lt;time&gt;.*))?$.
         /// </summary>
         internal static string Parsing_EndTimePattern {
             get {

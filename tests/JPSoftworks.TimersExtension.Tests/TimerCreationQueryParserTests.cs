@@ -36,6 +36,10 @@ public sealed class TimerCreationQueryParserTests
     [InlineData("heat 05:00", 300, "heat")]
     [InlineData("tea at work 4m", 240, "tea at work")]
     [InlineData("tea at work 05:00", 300, "tea at work")]
+    [InlineData("tea at work 5", 300, "tea at work")]
+    [InlineData("Room 204 at work 5", 300, "Room 204 at work")]
+    [InlineData("5m 2FA", 300, "2FA")]
+    [InlineData("5m 204B", 300, "204B")]
     [InlineData("focus\t1h\t30m", 5400, "focus")]
     [InlineData("focus 1 h30 m", 5400, "focus")]
     [InlineData("focus 1 : 30 : 05", 5405, "focus")]
@@ -64,6 +68,12 @@ public sealed class TimerCreationQueryParserTests
     [InlineData("at 2400")]
     [InlineData("at 24:00")]
     [InlineData("tea until 175")]
+    [InlineData("Room 204 until later")]
+    [InlineData("Room 204 until")]
+    [InlineData("Room 204 at later")]
+    [InlineData("Tea 10m until 15:3x")]
+    [InlineData("Tea 10m 30q")]
+    [InlineData("Tea 5m 3:30")]
     public void TryParseRejectsQueriesWithoutACompleteDuration(string input)
     {
         Assert.False(TimerCreationQueryParser.TryParse(input, out _));
@@ -252,6 +262,217 @@ public sealed class TimerCreationQueryParserTests
         Assert.True(TimerCreationQueryParser.TryParse(input, now, TimeZoneInfo.Utc, out var query, resources));
         Assert.Equal(name, query.Name);
         Assert.Equal(TimeSpan.FromMinutes(5), query.Duration);
+    }
+
+    [Theory]
+    [InlineData("de-DE", "Tea 1.000h", 3600000)]
+    [InlineData("fr-FR", "Tea 1\u202F234m", 74040)]
+    [InlineData("fr-FR", "Tea 1\u00A0234,5m", 74070)]
+    [InlineData("ja-JP", "Tea ０１：３０", 90)]
+    [InlineData("ja-JP", "Tea １．５ｈ", 5400)]
+    public void TimerQueryKeepsGroupedAndFullWidthNumbersTogether(string regionalLocale, string input, double seconds)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(regionalLocale);
+            Assert.True(TimerCreationQueryParser.TryParse(input, out var query));
+            Assert.Equal("Tea", query.Name);
+            Assert.Equal(TimeSpan.FromSeconds(seconds), query.Duration);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("Room 204\u202F5m")]
+    [InlineData("Room 204\u00A05m")]
+    public void NonBreakingSpaceSeparatesTheLabelWhenItIsNotRegionalGrouping(string input)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            Assert.True(TimerCreationQueryParser.TryParse(input, out var query));
+            Assert.Equal("Room 204", query.Name);
+            Assert.Equal(TimeSpan.FromMinutes(5), query.Duration);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("ja-JP", "お茶１時間３０分", "お茶", "時間", "分", 5400)]
+    [InlineData("ja-JP", "１時間３０分お茶", "お茶", "時間", "分", 5400)]
+    [InlineData("ja-JP", "お茶1h 30m", "お茶", "時間", "分", 5400)]
+    [InlineData("ja-JP", "お茶０１：３０", "お茶", "時間", "分", 90)]
+    [InlineData("ja-JP", "𠮷田5分", "𠮷田", "時間", "分", 300)]
+    [InlineData("ja-JP", "5分𠮷田", "𠮷田", "時間", "分", 300)]
+    [InlineData("ko-KR", "회의5분", "회의", "시간", "분", 300)]
+    [InlineData("zh-CN", "开会5分钟", "开会", "小时", "分钟|分", 300)]
+    [InlineData("zh-TW", "5分鐘會議", "會議", "小時", "分|分鐘", 300)]
+    public void UnspacedQueriesUseTheLongestKnownLocalUnits(
+        string uiLocale, string input, string name, string hours, string minutes, double seconds)
+    {
+        var original = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(uiLocale);
+            var resources = TimerParsingResources.Invariant with { HourAliases = hours, MinuteAliases = minutes };
+            var now = new DateTimeOffset(2026, 11, 28, 14, 0, 0, TimeSpan.Zero);
+            Assert.True(TimerCreationQueryParser.TryParse(input, now, TimeZoneInfo.Utc, out var query, resources));
+            Assert.Equal(name, query.Name);
+            Assert.Equal(TimeSpan.FromSeconds(seconds), query.Duration);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("お茶５分 30q")]
+    [InlineData("お茶５分 8:30")]
+    [InlineData("お茶０１：３０ 5m")]
+    [InlineData("5m お茶０１：３０")]
+    [InlineData("5 : 30 お茶５分")]
+    [InlineData("𠮷田5分 お茶０１：３０")]
+    public void AttachedJapaneseDurationCannotHideASecondTimingExpression(string input)
+    {
+        var original = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ja-JP");
+            var resources = TimerParsingResources.Invariant with { MinuteAliases = "分" };
+            Assert.False(TimerCreationQueryParser.TryParse(input, DateTimeOffset.UtcNow, TimeZoneInfo.Utc,
+                out _, resources));
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("ストップウォッチ会議", "会議")]
+    [InlineData("ストップウォッチ𠮷田", "𠮷田")]
+    [InlineData("ストップウォッチ５分", "５分")]
+    [InlineData("ｓｔａｒｔ　ｓｔｏｐｗａｔｃｈ 会議", "会議")]
+    [InlineData("start stopwatch会議", null)]
+    [InlineData("ストップウォッチ", null)]
+    public void NativeCommandPrefixCanAttachToCjkTextOrDigits(string input, string? expectedName)
+    {
+        Assert.Equal(expectedName, TimerParsingResources.TrimCommandPrefix(input, "ストップウォッチ",
+            "start stopwatch|stopwatch", CultureInfo.GetCultureInfo("ja-JP")));
+    }
+
+    [Theory]
+    [InlineData("jusqu’a\u0300")]
+    [InlineData("jusqu'à")]
+    public void PastedEndTimeKeywordKeepsTheOriginalTimerName(string keyword)
+    {
+        var resources = TimerParsingResources.Invariant with
+        {
+            EndTimePattern = @"^(?:(?<name>.*?)\s+)?jusqu’à\s+(?<time>.*)$"
+        };
+        var now = new DateTimeOffset(2026, 11, 28, 14, 0, 0, TimeSpan.Zero);
+        const string name = "Ｔhｅ\u0301";
+        Assert.True(TimerCreationQueryParser.TryParse($"{name} {keyword} １５：３０", now, TimeZoneInfo.Utc,
+            out var query, resources));
+        Assert.Equal(name, query.Name);
+        Assert.Equal(now.AddMinutes(90), query.EndTime);
+    }
+
+    [Theory]
+    [InlineData("tea at work until 15:30", "tea at work")]
+    [InlineData("Tea until 오후 3:30", "Tea")]
+    public void ExplicitEndTimeUsesTheUiLanguageClockWhenRegionalParsingFails(string input, string name)
+    {
+        var original = CultureInfo.CurrentCulture;
+        var originalUi = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ko-KR");
+            var now = new DateTimeOffset(2026, 11, 28, 14, 0, 0, TimeSpan.Zero);
+            Assert.True(TimerCreationQueryParser.TryParse(input, now, TimeZoneInfo.Utc, out var query));
+            Assert.Equal(name, query.Name);
+            Assert.Equal(now.AddMinutes(90), query.EndTime);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+            CultureInfo.CurrentUICulture = originalUi;
+        }
+    }
+
+    [Fact]
+    public void ExplicitEndTimeAcceptsTheUsersCustomClockPattern()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            var culture = (CultureInfo)CultureInfo.GetCultureInfo("fr-FR").Clone();
+            culture.DateTimeFormat.ShortTimePattern = "HH' h 'mm";
+            CultureInfo.CurrentCulture = culture;
+            var now = new DateTimeOffset(2026, 11, 28, 14, 0, 0, TimeSpan.Zero);
+            Assert.True(TimerCreationQueryParser.TryParse("until 15 h 30", now, TimeZoneInfo.Utc, out var query));
+            Assert.Equal(now.AddMinutes(90), query.EndTime);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("’")]
+    [InlineData("．")]
+    public void ExplicitEndTimePreservesTheUsersClockSeparator(string separator)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            var culture = (CultureInfo)CultureInfo.GetCultureInfo("en-US").Clone();
+            culture.DateTimeFormat.ShortTimePattern = "HH:mm";
+            culture.DateTimeFormat.TimeSeparator = separator;
+            CultureInfo.CurrentCulture = culture;
+            var now = new DateTimeOffset(2026, 11, 28, 14, 0, 0, TimeSpan.Zero);
+            const string name = "Cafe\u0301";
+            var clock = $"15{separator}30";
+
+            Assert.True(TimerCreationQueryParser.TryParse($"{name} until {clock}", now, TimeZoneInfo.Utc,
+                out var query));
+            Assert.Equal(name, query.Name);
+            Assert.Equal(clock, query.TimeInput);
+            Assert.Equal(now.AddMinutes(90), query.EndTime);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
+    public void MalformedUiMeridiemAfterAtDoesNotBecomeACountdown()
+    {
+        var original = CultureInfo.CurrentCulture;
+        var originalUi = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ko-KR");
+            Assert.False(TimerCreationQueryParser.TryParse("Tea 10m at 오후 3:3x", out _));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+            CultureInfo.CurrentUICulture = originalUi;
+        }
     }
 
     [Fact]

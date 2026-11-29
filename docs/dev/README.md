@@ -31,9 +31,12 @@ For changes to the packaging or release scripts, run the checks used by [CI](../
 
 ## Localization
 
+Timers targets the same 14 locales as Media Controls and Unit Converter. The [locale coverage tests](../../tests/JPSoftworks.TimersExtension.Tests/LocalizationCoverageTests.cs) list the target culture codes and exercise the parser with matching and mixed UI and regional settings. English (United States) is the neutral catalog. The other locales are planned.
+
 - Add a `Strings.<culture>.resx` beside [`Strings.resx`](../../src/JPSoftworks.TimersExtension/Resources/Strings.resx) for extension commands, pages, settings, and notifications. Keep resource keys and format placeholders. Missing entries fall back to English. Run the Visual Studio custom tool on the neutral file when adding or removing resource keys.
-- Add `Strings/<culture>/Resources.resw` in the package project for the display name and description Windows and Command Palette read from the manifest. Match the provider name to `Provider.DisplayName` in the extension resources. See the [English package resources](../../src/JPSoftworks.TimersExtension.Package/Strings/en-us/Resources.resw).
-- Translate the timer and stopwatch query prefixes, duration unit aliases, and end-time pattern with the corresponding input examples. Keep `h`, `m`, and `s` for hours, minutes, and seconds. Check that the examples parse with matching and different display languages and regional formats, then check the package metadata, lists, forms, Dock, and alarm notifications in the built MSIX.
+- Add `Strings/<culture>/Resources.resw` in the package project using the same culture code as the runtime file. Match the provider name to `Provider.DisplayName` in the extension resources. The tests check every shipping locale for complete catalogs and matching format arguments, including specifiers such as `D2`. See the [English package resources](../../src/JPSoftworks.TimersExtension.Package/Strings/en-us/Resources.resw).
+- Translate the timer and stopwatch query prefixes, duration unit aliases, and end-time pattern with the corresponding input examples. Keep `h`, `m`, and `s` for hours, minutes, and seconds. The tests check what each unit alias means and whether the end-time pattern is valid. Add parser test cases for the translated examples, then check the package metadata, lists, forms, Dock, and alarm notifications in the built MSIX.
+- Keep a colon in numeric countdown clock examples such as `01:30`. Dots and commas can be decimal or grouping separators. Finish-time examples use a translated keyword and a clock time. Japanese, Korean, and Chinese examples can attach recognized units to the timer name.
 
 ## Local deployment
 

@@ -49,7 +49,7 @@ internal static partial class DurationParser
             return false;
         }
 
-        input = NormalizeDigits(input.Trim());
+        input = NormalizeTimingCharacters(input.Trim());
         try
         {
             if (input.Contains(':'))
@@ -73,7 +73,7 @@ internal static partial class DurationParser
             var consumed = 0;
             foreach (Match match in UnitDurationPattern().Matches(input))
             {
-                if (!TryParseUnit(match, resources, out var unitDuration))
+                if (!TryParseUnit(match, resources, out var unitDuration, out _))
                 {
                     return false;
                 }
@@ -103,7 +103,8 @@ internal static partial class DurationParser
         int start,
         TimerParsingResources resources,
         out int end,
-        out TimeSpan duration)
+        out TimeSpan duration,
+        bool allowAttachedName = false)
     {
         end = start;
         duration = TimeSpan.Zero;
@@ -112,14 +113,16 @@ internal static partial class DurationParser
             do
             {
                 var match = UnitDurationPattern().Match(input, end);
-                if (!match.Success || !TryParseUnit(match, resources, out var part))
+                if (!match.Success || !TryParseUnit(match, resources, out var part, out var nextEnd, allowAttachedName))
                 {
-                    return false;
+                    return allowAttachedName && end > start;
                 }
 
                 duration += part;
-                end += match.Length;
-            } while (end < input.Length && !char.IsWhiteSpace(input[end - 1]));
+                end = nextEnd;
+            } while (end < input.Length && (allowAttachedName
+                         ? char.IsAsciiDigit(input[end])
+                         : !char.IsWhiteSpace(input[end - 1])));
 
             return true;
         }
@@ -129,17 +132,40 @@ internal static partial class DurationParser
         }
     }
 
-    private static bool TryParseUnit(Match match, TimerParsingResources resources, out TimeSpan duration)
+    private static bool TryParseUnit(
+        Match match,
+        TimerParsingResources resources,
+        out TimeSpan duration,
+        out int end,
+        bool allowAttachedName = false)
     {
-        if (TryParseNumber(match.Groups["value"].Value, out var value)
-            && TryGetUnitSeconds(match.Groups["unit"].Value, resources, out var unitSeconds))
+        var unit = match.Groups["unit"];
+        end = match.Index + match.Length;
+        duration = TimeSpan.Zero;
+        if (!TryParseNumber(match.Groups["value"].Value, out var value))
         {
-            duration = TimeSpan.FromSeconds(value * unitSeconds);
-            return true;
+            return false;
         }
 
-        duration = TimeSpan.Zero;
-        return false;
+        if (!TryGetUnitSeconds(unit.Value, resources, out var unitSeconds))
+        {
+            if (!allowAttachedName)
+            {
+                return false;
+            }
+
+            var length = Math.Max(resources.GetAttachedUnitLength(unit.Value, TimerParsingResources.UICulture),
+                TimerParsingResources.Invariant.GetAttachedUnitLength(unit.Value, CultureInfo.InvariantCulture));
+            if (length == 0 || !TryGetUnitSeconds(unit.Value[..length], resources, out unitSeconds))
+            {
+                return false;
+            }
+
+            end = unit.Index + length;
+        }
+
+        duration = TimeSpan.FromSeconds(value * unitSeconds);
+        return true;
     }
 
     private static bool TryGetUnitSeconds(string unit, TimerParsingResources resources, out double seconds)
@@ -157,23 +183,59 @@ internal static partial class DurationParser
         return seconds > 0;
     }
 
-    internal static string NormalizeDigits(string input)
+    internal static bool LooksLikeTimingToken(string input, TimerParsingResources resources)
     {
-        if (!input.Any(static character => char.IsDigit(character) && !char.IsAsciiDigit(character)))
+        var normalized = NormalizeTimingCharacters(input);
+        if (normalized.Length == 0 || !char.IsAsciiDigit(normalized[0]))
+        {
+            return false;
+        }
+
+        if (normalized.Contains(':'))
+        {
+            return true;
+        }
+
+        var match = UnitDurationPattern().Match(normalized);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var unit = match.Groups["unit"].Value;
+        // A single lowercase suffix can be a mistyped unit. Longer identifiers can be timer names.
+        return TryGetUnitSeconds(unit, resources, out _) || (unit.Length == 1 && char.IsLower(unit[0]));
+    }
+
+    internal static bool CanJoinGroupedNumber(string token)
+    {
+        var normalized = NormalizeTimingCharacters(token);
+        var match = UnitDurationPattern().Match(normalized);
+        var number = match.Success ? match.Groups["value"].Value : normalized;
+        return number.AsSpan().IndexOfAny('\u00A0', '\u202F') >= 0 && TryParseNumber(number, out _);
+    }
+
+    internal static string NormalizeTimingCharacters(string input)
+    {
+        if (!input.Any(static character => !char.IsAscii(character)))
         {
             return input;
         }
 
-        var characters = input.ToCharArray();
-        for (var i = 0; i < characters.Length; i++)
+        return string.Create(input.Length, input, static (characters, text) =>
         {
-            if (char.IsDigit(characters[i]))
+            for (var i = 0; i < characters.Length; i++)
             {
-                characters[i] = (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(characters[i]));
+                var character = text[i];
+                characters[i] = character switch
+                {
+                    >= '\uFF01' and <= '\uFF5E' => (char)(character - 0xFEE0),
+                    '∶' => ':',
+                    _ when char.IsDigit(character) => (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(character)),
+                    _ => character
+                };
             }
-        }
-
-        return new string(characters);
+        });
     }
 
     public static string FormatCompact(TimeSpan duration)
@@ -232,9 +294,60 @@ internal static partial class DurationParser
 
     private static bool TryParseNumber(string input, out double value)
     {
-        return (double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out value)
+        var format = CultureInfo.CurrentCulture.NumberFormat;
+        var separator = format.NumberGroupSeparator;
+        if (separator is "\u00A0" or "\u202F")
+        {
+            input = input.Replace('\u00A0', separator[0]).Replace('\u202F', separator[0]);
+        }
+        else if (separator is "'" or "’")
+        {
+            input = input.Replace('\'', separator[0]).Replace('’', separator[0]);
+        }
+
+        return ((HasValidGrouping(input, format)
+                 && double.TryParse(input, NumberStyles.Float | NumberStyles.AllowThousands, format, out value))
                 || double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
                && double.IsFinite(value);
+    }
+
+    private static bool HasValidGrouping(string value, NumberFormatInfo format)
+    {
+        var separator = format.NumberGroupSeparator;
+        if (separator.Length == 0 || separator == format.NumberDecimalSeparator
+                                  || !value.Contains(separator, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var exponent = value.AsSpan().IndexOfAny('e', 'E');
+        var mantissa = exponent < 0 ? value : value[..exponent];
+        var parts = mantissa.Split(format.NumberDecimalSeparator, StringSplitOptions.None);
+        if (parts.Length > 2 || (parts.Length == 2 && parts[1].Contains(separator, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        var groups = parts[0].Split(separator, StringSplitOptions.None);
+        var sizes = format.NumberGroupSizes;
+        if (sizes.Length == 0 || groups.Length < 2)
+        {
+            return false;
+        }
+
+        for (var i = 1; i < groups.Length; i++)
+        {
+            var size = sizes[Math.Min(i - 1, sizes.Length - 1)];
+            if (size == 0 || groups[^i].Length != size || !groups[^i].All(char.IsAsciiDigit))
+            {
+                return false;
+            }
+        }
+
+        var first = groups[0];
+        var firstSize = sizes[Math.Min(groups.Length - 1, sizes.Length - 1)];
+        return first.Length > 0 && first[0] != '0' && first.All(char.IsAsciiDigit)
+                                && (firstSize == 0 || first.Length <= firstSize);
     }
 
     private static bool TryParseClockDuration(string input, out TimeSpan duration)
@@ -287,7 +400,7 @@ internal static partial class DurationParser
     }
 
     [GeneratedRegex(
-        @"\G\s*(?<value>[0-9]+(?:[^\p{L}\p{M}\p{Nd}\s:]+[0-9]+)?)\s*(?<unit>[\p{L}\p{M}.]+)\s*",
+        @"\G\s*(?<value>[0-9]+(?:(?:[^\p{L}\p{M}\p{Nd}\s:]|[\u00A0\u202F])+[0-9]+)*)\s*(?<unit>[\p{L}\p{M}.]+)\s*",
         RegexOptions.CultureInvariant)]
     private static partial Regex UnitDurationPattern();
 }

@@ -25,27 +25,30 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\JPSoftworks.TimersExtension\JPSoftworks.TimersExtension.csproj" />
-    <EmbeddedResource Remove="Localization\Strings.fr-SC.resx" />
-    <UpToDateCheckInput Include="Localization\Strings.fr-SC.resx" Set="PartialTranslation" />
-    <UpToDateCheckOutput Include="$(TargetDir)fr-SC\$(CmdPalExtensionAssemblyName).resources.dll" Set="PartialTranslation" />
+    <_PartialTranslation Include="Localization\Strings.fr-SC.resx" Culture="fr-SC" Set="PartialTranslation-fr-SC" />
+    <_PartialTranslation Include="Localization\Strings.fr-FR.resx" Culture="fr-FR" Set="PartialTranslation-fr-FR"
+                         Condition="!Exists('../../src/JPSoftworks.TimersExtension/Resources/Strings.fr-FR.resx')" />
+    <EmbeddedResource Remove="Localization\Strings.*.resx" />
+    <UpToDateCheckInput Include="@(_PartialTranslation)" />
+    <UpToDateCheckOutput Include="@(_PartialTranslation->'$(TargetDir)%(Culture)\$(CmdPalExtensionAssemblyName).resources.dll')" />
   </ItemGroup>
 
   <!-- Load the fixture through the extension's ResourceManager without adding a product locale. -->
   <Target Name="BuildPartialTranslation" AfterTargets="CopyFilesToOutputDirectory"
-          Inputs="$(MSBuildProjectFullPath);Localization\Strings.fr-SC.resx;$(TargetDir)$(CmdPalExtensionAssemblyName).dll"
-          Outputs="$(TargetDir)fr-SC\$(CmdPalExtensionAssemblyName).resources.dll">
+          Inputs="$(MSBuildProjectFullPath);%(_PartialTranslation.Identity);$(TargetDir)$(CmdPalExtensionAssemblyName).dll"
+          Outputs="$(TargetDir)%(_PartialTranslation.Culture)\$(CmdPalExtensionAssemblyName).resources.dll">
     <PropertyGroup>
-      <_TranslationResources>$(IntermediateOutputPath)JPSoftworks.TimersExtension.Resources.Strings.fr-SC.resources</_TranslationResources>
-      <_TranslationAssemblyInfo>$(IntermediateOutputPath)PartialTranslation.AssemblyInfo.cs</_TranslationAssemblyInfo>
+      <_TranslationResources>$(IntermediateOutputPath)JPSoftworks.TimersExtension.Resources.Strings.%(_PartialTranslation.Culture).resources</_TranslationResources>
+      <_TranslationAssemblyInfo>$(IntermediateOutputPath)PartialTranslation.%(_PartialTranslation.Culture).AssemblyInfo.cs</_TranslationAssemblyInfo>
     </PropertyGroup>
-    <MakeDir Directories="$(TargetDir)fr-SC" />
-    <GenerateResource Sources="Localization\Strings.fr-SC.resx" OutputResources="$(_TranslationResources)" ExecuteAsTool="false" />
+    <MakeDir Directories="$(TargetDir)%(_PartialTranslation.Culture)" />
+    <GenerateResource Sources="%(_PartialTranslation.Identity)" OutputResources="$(_TranslationResources)" ExecuteAsTool="false" />
     <GetAssemblyIdentity AssemblyFiles="$(TargetDir)$(CmdPalExtensionAssemblyName).dll">
       <Output TaskParameter="Assemblies" ItemName="_ExtensionIdentity" />
     </GetAssemblyIdentity>
     <ItemGroup>
       <_TranslationAttribute Include="System.Reflection.AssemblyCultureAttribute">
-        <_Parameter1>fr-SC</_Parameter1>
+        <_Parameter1>%(_PartialTranslation.Culture)</_Parameter1>
       </_TranslationAttribute>
       <_TranslationAttribute Include="System.Reflection.AssemblyVersionAttribute">
         <_Parameter1>%(_ExtensionIdentity.Version)</_Parameter1>
@@ -54,7 +57,7 @@
     <WriteCodeFragment Language="C#" AssemblyAttributes="@(_TranslationAttribute)" OutputFile="$(_TranslationAssemblyInfo)" />
     <Csc Sources="$(_TranslationAssemblyInfo)" Resources="$(_TranslationResources)" References="@(ReferencePath)"
          NoConfig="true" NoStandardLib="true" TargetType="Library"
-         OutputAssembly="$(TargetDir)fr-SC\$(CmdPalExtensionAssemblyName).resources.dll">
+         OutputAssembly="$(TargetDir)%(_PartialTranslation.Culture)\$(CmdPalExtensionAssemblyName).resources.dll">
       <Output TaskParameter="OutputAssembly" ItemName="FileWrites" />
     </Csc>
   </Target>
