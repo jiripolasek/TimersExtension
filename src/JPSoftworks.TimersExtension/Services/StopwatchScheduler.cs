@@ -288,13 +288,18 @@ public sealed partial class StopwatchScheduler : IDisposable
         }
     }
 
-    public void Reset(Guid stopwatchId)
+    public void Reset(Guid stopwatchId) => this.Reset(stopwatchId, whenPausedOrStopped: false);
+
+    internal void ResetPausedOrStopped(Guid stopwatchId) => this.Reset(stopwatchId, whenPausedOrStopped: true);
+
+    private void Reset(Guid stopwatchId, bool whenPausedOrStopped)
     {
         this.EnsureInitialized();
 
         lock (this._gate)
         {
-            if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch))
+            if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch)
+                || (whenPausedOrStopped && stopwatch.State is not (StopwatchState.Paused or StopwatchState.Stopped)))
             {
                 return;
             }

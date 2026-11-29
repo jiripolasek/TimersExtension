@@ -232,7 +232,7 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
             }
         }
 
-        return null;
+        return this.GetLinkedDetailPage(id);
     }
 
     public override ICommandItem? GetCommandItem(string id)
@@ -262,6 +262,25 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
         if (CommandIds.TryGetStopwatchDetailId(id, out var stopwatchId))
         {
             return this._stopwatchesPage.GetStopwatchDockItem(stopwatchId);
+        }
+
+        return this.GetLinkedDetailPage(id) is { } page
+            ? new CommandItem(page) { Title = page.Title, Icon = page.Icon }
+            : null;
+    }
+
+    private ListPage? GetLinkedDetailPage(string id)
+    {
+        if (CommandIds.TryGetTimerDetailLinkId(id, out var timerId)
+            && this._timerScheduler.TryGetTimer(timerId) is { } timer)
+        {
+            return new TimerDetailPage(timer, this._timerScheduler) { Id = CommandIds.TimerDetailLink(timerId) };
+        }
+
+        if (CommandIds.TryGetStopwatchDetailLinkId(id, out var stopwatchId)
+            && this._stopwatchScheduler.TryGetStopwatch(stopwatchId) is { } stopwatch)
+        {
+            return new StopwatchDetailPage(stopwatch, this._stopwatchScheduler) { Id = CommandIds.StopwatchDetailLink(stopwatchId) };
         }
 
         return null;

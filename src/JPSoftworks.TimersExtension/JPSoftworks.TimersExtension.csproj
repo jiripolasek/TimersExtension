@@ -15,6 +15,7 @@
 
     <PublishProfile Condition="'$(_IsPublishing)' == 'true'">win-$(Platform).pubxml</PublishProfile>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NeutralLanguage>$(CmdPalDefaultLanguage)</NeutralLanguage>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>

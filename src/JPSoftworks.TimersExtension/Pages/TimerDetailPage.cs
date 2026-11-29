@@ -197,6 +197,10 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
                 break;
         }
 
+        var countdownWindow = new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._timer.Id));
+        items.Add(new ListItem(countdownWindow));
+        shortcutCommands.Add(countdownWindow);
+
         foreach (var item in AddTimerTimeCommand.CreateMenuGroup(this._timer.Id, this._timer.State, this._scheduler))
         {
             shortcutCommands.Add(item);

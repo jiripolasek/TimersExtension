@@ -37,6 +37,7 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
     public static TimeSpan SnoozeDuration { get; } = TimeSpan.FromMinutes(5);
 
     public bool IsPlaying { get; private set; }
+    internal DispatcherQueue DispatcherQueue => this._dispatcherQueue;
 
     public AlarmService()
         : this(static toast => ToastNotificationManager.CreateToastNotifier().Show(toast),

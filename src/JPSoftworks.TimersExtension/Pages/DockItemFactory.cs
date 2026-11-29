@@ -198,6 +198,7 @@ internal static class DockItemFactory
                 break;
         }
 
+        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(scheduler, timer.Id)));
         commands.AddRange(AddTimerTimeCommand.CreateMenuGroup(timer.Id, state, scheduler));
         commands.Add(new CommandContextItem(confirmedDeleteCommand) { RequestedShortcut = Chords.Delete });
         return [.. commands, new Separator(), .. startCommands];
@@ -287,6 +288,7 @@ internal static class DockItemFactory
                 break;
         }
 
+        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(scheduler, stopwatch.Id)));
         var deleteCommand = new DeleteStopwatchCommand(stopwatch.Id, scheduler);
         var confirmedDeleteCommand = new DeletionConfirmationCommand(
             deleteCommand,

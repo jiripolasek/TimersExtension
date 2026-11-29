@@ -75,6 +75,53 @@ public sealed class DockPageTests : IDisposable
     }
 
     [Fact]
+    public void DetailLinksResolveTheSelectedPageAndKeepDockPinsAddressable()
+    {
+        using var timerStorage = new TimerStorage(this._directory);
+        using var timers = new TimerScheduler(timerStorage);
+        using var stopwatchStorage = new StopwatchStorage(this._directory);
+        using var stopwatches = new StopwatchScheduler(stopwatchStorage);
+        using var alarms = new AlarmService();
+        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        var timer = timers.StartTimer(TimeSpan.FromMinutes(10), "Focus");
+        var stopwatch = stopwatches.Create("Practice");
+
+        const string packageFamily = "Timers.Dev_example1234";
+        var timerId = CommandIds.TimerDetailLink(timer.Id);
+        var link = new Uri(CommandIds.CreateCommandPaletteLink(packageFamily, timerId));
+        Assert.Equal("x-cmdpal", link.Scheme);
+        Assert.Equal("commands", link.Host);
+        Assert.Equal(packageFamily + "!App!ID", Uri.UnescapeDataString(link.Segments[1].TrimEnd('/')));
+        Assert.Equal(timerId, Uri.UnescapeDataString(link.Segments[2]));
+
+        var timerItem = provider.GetCommandItem(timerId);
+        using var timerPage = Assert.IsType<TimerDetailPage>(timerItem?.Command);
+        Assert.Equal(timerId, timerPage.Id);
+        Assert.Equal("Focus", timerItem!.Title);
+        Assert.Contains(timerPage.GetItems(), item => item.Command is ShowCountdownWindowCommand);
+
+        var stopwatchId = CommandIds.StopwatchDetailLink(stopwatch.Id);
+        var stopwatchItem = provider.GetCommandItem(stopwatchId);
+        using var stopwatchPage = Assert.IsType<StopwatchDetailPage>(stopwatchItem?.Command);
+        Assert.Equal(stopwatchId, stopwatchPage.Id);
+        Assert.Equal("Practice", stopwatchItem!.Title);
+        Assert.Contains(stopwatchPage.GetItems(), item => item.Command is ShowCountdownWindowCommand);
+
+        using var timerDockPage = Assert.IsType<TimerDockPage>(provider.GetCommandItem(CommandIds.TimerDetail(timer.Id))?.Command);
+        using var stopwatchDockPage = Assert.IsType<StopwatchDockPage>(
+            provider.GetCommandItem(CommandIds.StopwatchDetail(stopwatch.Id))?.Command);
+        Assert.Contains(Assert.Single(timerDockPage.GetItems()).MoreCommands.OfType<ICommandContextItem>(),
+            item => item.Command is ShowCountdownWindowCommand);
+        Assert.Contains(Assert.Single(stopwatchDockPage.GetItems()).MoreCommands.OfType<ICommandContextItem>(),
+            item => item.Command is ShowCountdownWindowCommand);
+
+        timers.RemoveTimer(timer.Id);
+        stopwatches.Remove(stopwatch.Id);
+        Assert.Null(provider.GetCommandItem(timerId));
+        Assert.Null(provider.GetCommandItem(stopwatchId));
+    }
+
+    [Fact]
     public void TimerDockMenusOfferNewTimerAndRefreshSavedTemplates()
     {
         using var timerStorage = new TimerStorage(this._directory);
@@ -222,8 +269,8 @@ public sealed class DockPageTests : IDisposable
         var timerRow = Assert.Single(index.GetItems().OfType<TimerInstanceListItem>());
         Assert.Equal(
         [
-            Strings.Action_Pause, Strings.Action_Stop, Strings.Action_Restart, "|", "Add 1 min", "Add 5 min", "|",
-            Strings.Action_Delete
+            Strings.Action_Pause, Strings.Action_Stop, Strings.Action_Restart, Strings.Action_ShowCountdownWindow,
+            "|", "Add 1 min", "Add 5 min", "|", Strings.Action_Delete
         ], MenuTitles(timerRow.MoreCommands));
         var addFromList = Assert.Single(timerRow.MoreCommands.OfType<ICommandContextItem>(),
             item => item.Title == "Add 1 min");
@@ -236,12 +283,14 @@ public sealed class DockPageTests : IDisposable
         var button = Assert.Single(dock.GetItems());
         string[] pausedMenu =
         [
-            Strings.Action_Resume, Strings.Action_Stop, Strings.Action_Restart, "|", "Add 1 min", "Add 5 min", "|",
-            Strings.Action_Delete
+            Strings.Action_Resume, Strings.Action_Stop, Strings.Action_Restart, Strings.Action_ShowCountdownWindow,
+            "|", "Add 1 min", "Add 5 min", "|", Strings.Action_Delete
         ];
         Assert.Equal(pausedMenu, MenuTitles(timerRow.MoreCommands));
         Assert.Equal(pausedMenu, MenuTitles(page.GetItems()[0].MoreCommands));
         Assert.Equal([.. pausedMenu, "|", Strings.Action_NewTimer, "Tea · 4 min"], MenuTitles(button.MoreCommands));
+        var countdown = Assert.Single(page.GetItems(), item => item.Title == Strings.Action_ShowCountdownWindow);
+        Assert.IsType<ShowCountdownWindowCommand>(countdown.Command);
 
         var addMinute = Assert.Single(button.MoreCommands.OfType<ICommandContextItem>(),
             item => item.Title == "Add 1 min");
@@ -253,9 +302,12 @@ public sealed class DockPageTests : IDisposable
         Assert.Same(button, Assert.Single(dock.GetItems()));
         Assert.StartsWith("Paused · Tea · ", button.Title);
         scheduler.Stop(timer.Id);
-        Assert.Equal([Strings.Action_Restart, Strings.Action_Delete], MenuTitles(timerRow.MoreCommands));
-        Assert.Equal([Strings.Action_StartAgain, Strings.Action_Delete], MenuTitles(page.GetItems()[0].MoreCommands));
-        Assert.Equal([Strings.Action_Restart, Strings.Action_Delete, "|", Strings.Action_NewTimer, "Tea · 4 min"],
+        Assert.Equal([Strings.Action_Restart, Strings.Action_ShowCountdownWindow, Strings.Action_Delete],
+            MenuTitles(timerRow.MoreCommands));
+        Assert.Equal([Strings.Action_StartAgain, Strings.Action_ShowCountdownWindow, Strings.Action_Delete],
+            MenuTitles(page.GetItems()[0].MoreCommands));
+        Assert.Equal([Strings.Action_Restart, Strings.Action_ShowCountdownWindow, Strings.Action_Delete, "|",
+                Strings.Action_NewTimer, "Tea · 4 min"],
             MenuTitles(Assert.Single(dock.GetItems()).MoreCommands));
 
         static string[] MenuTitles(IContextItem[] menu) =>

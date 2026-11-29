@@ -1779,5 +1779,131 @@ namespace JPSoftworks.TimersExtension.Resources {
                 return ResourceManager.GetString("Toast.StoppedTimerFormat", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Show countdown window.
+        /// </summary>
+        internal static string Action_ShowCountdownWindow {
+            get {
+                return ResourceManager.GetString("Action.ShowCountdownWindow", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Timer countdown.
+        /// </summary>
+        internal static string Window_CountdownTitle {
+            get {
+                return ResourceManager.GetString("Window.CountdownTitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Show stopwatch window.
+        /// </summary>
+        internal static string Action_ShowStopwatchWindow {
+            get {
+                return ResourceManager.GetString("Action.ShowStopwatchWindow", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Full screen.
+        /// </summary>
+        internal static string Action_FullScreen {
+            get {
+                return ResourceManager.GetString("Action.FullScreen", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Exit full screen.
+        /// </summary>
+        internal static string Action_ExitFullScreen {
+            get {
+                return ResourceManager.GetString("Action.ExitFullScreen", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Close.
+        /// </summary>
+        internal static string Action_Close {
+            get {
+                return ResourceManager.GetString("Action.Close", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Always on top.
+        /// </summary>
+        internal static string Action_AlwaysOnTop {
+            get {
+                return ResourceManager.GetString("Action.AlwaysOnTop", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Open Command Palette.
+        /// </summary>
+        internal static string Action_OpenCommandPalette {
+            get {
+                return ResourceManager.GetString("Action.OpenCommandPalette", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Command Palette could not be opened. Check that it is enabled in PowerToys.
+        /// </summary>
+        internal static string Window_CommandPaletteUnavailable {
+            get {
+                return ResourceManager.GetString("Window.CommandPaletteUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Progress bar direction.
+        /// </summary>
+        internal static string Setting_CountdownProgress_Title {
+            get {
+                return ResourceManager.GetString("Setting.CountdownProgress.Title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Set the default for floating timer windows.
+        /// </summary>
+        internal static string Setting_CountdownProgress_Description {
+            get {
+                return ResourceManager.GetString("Setting.CountdownProgress.Description", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Drain as time elapses.
+        /// </summary>
+        internal static string Setting_CountdownProgress_Drain {
+            get {
+                return ResourceManager.GetString("Setting.CountdownProgress.Drain", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Fill as time elapses.
+        /// </summary>
+        internal static string Setting_CountdownProgress_Fill {
+            get {
+                return ResourceManager.GetString("Setting.CountdownProgress.Fill", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Use default.
+        /// </summary>
+        internal static string Action_UseDefaultProgressDirection {
+            get {
+                return ResourceManager.GetString("Action.UseDefaultProgressDirection", resourceCulture);
+            }
+        }
     }
 }

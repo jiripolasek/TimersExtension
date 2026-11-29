@@ -74,6 +74,36 @@ public sealed class StopwatchDetailPageTests
     }
 
     [Fact]
+    public void WindowResetPreservesLapsIfTheStopwatchHasResumed()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            using var storage = new StopwatchStorage(directory);
+            using var scheduler = new StopwatchScheduler(storage);
+            var stopwatch = scheduler.CreateAndStart();
+            scheduler.RecordLap(stopwatch.Id);
+            scheduler.Pause(stopwatch.Id);
+            scheduler.Resume(stopwatch.Id);
+
+            scheduler.ResetPausedOrStopped(stopwatch.Id);
+
+            Assert.Equal(StopwatchState.Running, stopwatch.State);
+            Assert.Single(stopwatch.Laps);
+
+            scheduler.Pause(stopwatch.Id);
+            scheduler.ResetPausedOrStopped(stopwatch.Id);
+
+            Assert.Equal(StopwatchState.Pending, stopwatch.State);
+            Assert.Empty(stopwatch.Laps);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void PauseAndResumeRemainInTheSameActionPosition()
     {
         var directory = CreateTemporaryDirectory();
@@ -89,6 +119,7 @@ public sealed class StopwatchDetailPageTests
                     Strings.Action_Pause,
                     Strings.Action_Lap,
                     Strings.Action_FinishStopwatch,
+                    Strings.Action_ShowStopwatchWindow,
                     Strings.Action_Delete
                 ],
                 GetActionTitles(page));
@@ -112,6 +143,7 @@ public sealed class StopwatchDetailPageTests
                         Strings.Action_Resume,
                         Strings.Action_Reset,
                         Strings.Action_FinishStopwatch,
+                        Strings.Action_ShowStopwatchWindow,
                         Strings.Action_Delete
                     ],
                     GetActionTitles(page));
@@ -155,7 +187,7 @@ public sealed class StopwatchDetailPageTests
 
             scheduler.Stop(stopwatch.Id);
 
-            Assert.Equal([Strings.Action_Reset, Strings.Action_Delete], actions);
+            Assert.Equal([Strings.Action_Reset, Strings.Action_ShowStopwatchWindow, Strings.Action_Delete], actions);
         }
         finally
         {
@@ -201,7 +233,7 @@ public sealed class StopwatchDetailPageTests
 
             Assert.Equal(StopwatchState.Stopped, stopwatch.State);
             Assert.Equal(Strings.Action_CopyElapsedTime, primary.Name);
-            Assert.Equal([Strings.Action_Reset, Strings.Action_Delete], GetActionTitles(page));
+            Assert.Equal([Strings.Action_Reset, Strings.Action_ShowStopwatchWindow, Strings.Action_Delete], GetActionTitles(page));
         }
         finally
         {
