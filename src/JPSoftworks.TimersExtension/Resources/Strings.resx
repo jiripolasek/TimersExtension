@@ -556,15 +556,15 @@ Finished at {1}</value>
   </data>
   <data name="Parsing.TimerPrefixes" xml:space="preserve">
     <value>start timer</value>
-    <comment>Optional prefixes for timer queries, separated by |. A space and a timer query follow the prefix. The longest matching phrase wins, including the English prefix.</comment>
+    <comment>Optional prefixes for timer queries, separated by |. A timer query follows the prefix. Local Japanese, Korean, and Chinese prefixes may attach directly to CJK text or digits. The longest matching phrase wins.</comment>
   </data>
   <data name="Parsing.StopwatchPrefixes" xml:space="preserve">
     <value>start stopwatch|stopwatch</value>
-    <comment>Accepted prefixes for starting a named stopwatch from Home, separated by |. A space and a name follow the prefix. The longest matching phrase wins, including the English prefixes.</comment>
+    <comment>Accepted prefixes for starting a named stopwatch from Home, separated by |. A name follows the prefix. Local Japanese, Korean, and Chinese prefixes may attach directly to CJK text or digits. The longest matching phrase wins.</comment>
   </data>
   <data name="Parsing.EndTimePattern" xml:space="preserve">
-    <value>^(?:(?&lt;name&gt;.*?)\s+)?(?:until|at)\s+(?&lt;time&gt;.+)$</value>
-    <comment>End-time query regex. Translate keywords and word order, preserving named captures "name" (optional timer name) and "time" (local clock time). Keep word boundaries for alphabetic keywords. Uses .NET non-backtracking syntax: no lookarounds or backreferences. English syntax remains available.</comment>
+    <value>^(?:(?:(?&lt;name&gt;.*?)\s+)?until|(?:(?&lt;name&gt;.*?)\s+)?(?&lt;ambiguous&gt;at))(?:\s+(?&lt;time&gt;.*))?$</value>
+    <comment>End-time query regex. Translate keywords and word order, preserving "name" (optional timer name) and "time" (local clock time). Use the optional "ambiguous" capture for a keyword that can also occur in a timer name. Let explicit keywords match even if the clock text is missing or malformed. Uses .NET non-backtracking syntax. English syntax remains available.</comment>
   </data>
   <data name="Action.ClearFinishedTimers" xml:space="preserve">
     <value>Clear finished timers…</value>

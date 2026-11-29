@@ -15,7 +15,9 @@ internal sealed partial class TimerFallbackCommand : InvokableCommand
 {
     private readonly TimerScheduler _scheduler;
     private readonly Action<string>? _onTimerStarted;
-    private string _query = string.Empty;
+    private volatile Preview _preview = new(string.Empty, null);
+
+    private sealed record Preview(string Text, TimerCreationQuery? Creation);
 
     public TimerFallbackCommand(TimerScheduler scheduler, Action<string>? onTimerStarted = null)
     {
@@ -26,22 +28,28 @@ internal sealed partial class TimerFallbackCommand : InvokableCommand
         this.Icon = Icons.NewTimer;
     }
 
-    public void UpdateQueryText(string query)
+    public void UpdateQuery(string query, TimerCreationQuery? creation)
     {
-        this._query = query;
+        this._preview = new Preview(query, creation);
     }
 
-    public override CommandResult Invoke()
+    public override CommandResult Invoke() => this.Invoke(DateTimeOffset.UtcNow);
+
+    internal CommandResult Invoke(DateTimeOffset now)
     {
-        var submittedQuery = this._query;
-        if (TimerCreationQueryParser.TryParse(submittedQuery, out var creation))
+        var (submittedQuery, creation) = this._preview;
+        if (creation is not null)
         {
-            this._scheduler.StartTimer(creation.Duration, creation.Name);
-            this._onTimerStarted?.Invoke(submittedQuery);
-            return CommandResult.ShowToast(new ToastArgs
+            var duration = creation.EndTime is { } endTime ? endTime - now : creation.Duration;
+            if (TimerInstance.IsValidDuration(duration, now))
             {
-                Message = FormatStartedMessage(creation), Result = CommandResult.Dismiss()
-            });
+                this._scheduler.StartTimer(duration, creation.Name);
+                this._onTimerStarted?.Invoke(submittedQuery);
+                return CommandResult.ShowToast(new ToastArgs
+                {
+                    Message = FormatStartedMessage(creation), Result = CommandResult.Dismiss()
+                });
+            }
         }
 
         return CommandResult.ShowToast(new ToastArgs
@@ -95,10 +103,10 @@ internal sealed partial class TimerFallbackCommandItem : CommandItem, IFallbackC
 
     internal void UpdateQuery(string query, DateTimeOffset now, TimeZoneInfo timeZone)
     {
-        this._command.UpdateQueryText(query);
         var utcNow = now.ToUniversalTime();
         this.HasCreationQuery = TimerCreationQueryParser.TryParse(query, utcNow, timeZone, out var creation)
                                 && TimerInstance.IsValidDuration(creation.Duration, utcNow);
+        this._command.UpdateQuery(query, this.HasCreationQuery ? creation : null);
         if (this.HasCreationQuery)
         {
             this.Title = query.Trim();
@@ -220,6 +228,6 @@ internal sealed partial class StopwatchFallbackCommandItem : CommandItem, IFallb
     }
 
     private static string? GetExplicitName(string query) =>
-        TimerParsingResources.TrimCommandPrefix(query, Strings.Parsing_StopwatchPrefixes,
+        TimerParsingResources.TrimCommandPrefix(query, TimerParsingResources.Current.StopwatchPrefixes,
             TimerParsingResources.Invariant.StopwatchPrefixes, TimerParsingResources.UICulture);
 }

@@ -83,14 +83,19 @@ public sealed class FallbackNavigationTests
     }
 
     [Theory]
-    [InlineData("tea 4m", "tea")]
-    [InlineData("  StArT TiMeR tea 4m  ", "tea")]
-    [InlineData("start timerkeeper 4m", "start timerkeeper")]
-    public void TimerFallbackDismissesAfterStartingTimer(string query, string expectedName)
+    [InlineData("tea 4m", "tea", 4, "en-US")]
+    [InlineData("  StArT TiMeR tea 4m  ", "tea", 4, "en-US")]
+    [InlineData("start timerkeeper 4m", "start timerkeeper", 4, "en-US")]
+    [InlineData("tea at work 5", "tea at work", 5, "en-US")]
+    [InlineData("Room 5a 会議５m", "Room 5a 会議", 5, "ja-JP")]
+    [InlineData("会議５m Room 5a", "会議 Room 5a", 5, "ja-JP")]
+    public void TimerFallbackDismissesAfterStartingTimer(string query, string expectedName, int minutes, string uiLocale)
     {
         var directory = CreateTemporaryDirectory();
+        var originalUiCulture = CultureInfo.CurrentUICulture;
         try
         {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(uiLocale);
             using var storage = new TimerStorage(directory);
             using var scheduler = new TimerScheduler(storage);
             var item = new TimerFallbackCommandItem(scheduler);
@@ -102,8 +107,73 @@ public sealed class FallbackNavigationTests
 
             var timer = Assert.Single(scheduler.GetTimersSnapshot());
             Assert.Equal(expectedName, timer.Name);
-            Assert.Equal(TimeSpan.FromMinutes(4), timer.Duration);
+            Assert.Equal(TimeSpan.FromMinutes(minutes), timer.Duration);
             AssertDismisses(result);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = originalUiCulture;
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Room 204 until later", "en-US")]
+    [InlineData("Room 204 at later", "en-US")]
+    [InlineData("Tea 10m until 15:3x", "en-US")]
+    [InlineData("Tea 10m 30q", "en-US")]
+    [InlineData("30q お茶５m", "ja-JP")]
+    [InlineData("Room 5m 会議５m", "ja-JP")]
+    [InlineData("お茶５m 30q", "ja-JP")]
+    [InlineData("Tea at about ０９：３０", "en-US")]
+    [InlineData("Tea at approx. ０９：３０", "en-US")]
+    [InlineData("Tea at approx ０９：３０", "en-US")]
+    [InlineData("Tea at around 930", "en-US")]
+    [InlineData("Tea 10m at 오후", "ko-KR")]
+    public void MalformedTimingQueryDoesNotStartATimer(string query, string uiLocale)
+    {
+        var directory = CreateTemporaryDirectory();
+        var originalCulture = CultureInfo.CurrentCulture;
+        var originalUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(uiLocale);
+            using var storage = new TimerStorage(directory);
+            using var scheduler = new TimerScheduler(storage);
+            var item = new TimerFallbackCommandItem(scheduler);
+            item.UpdateQuery(query);
+            Assert.False(item.HasCreationQuery);
+
+            var command = Assert.IsType<TimerFallbackCommand>(item.Command);
+            Assert.True(command.Invoke().Args is ToastArgs { Result.Kind: CommandResultKind.KeepOpen });
+            Assert.Empty(scheduler.GetTimersSnapshot());
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+            CultureInfo.CurrentUICulture = originalUiCulture;
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void ExpiredFinishTimePreviewDoesNotStartATimerForTomorrow()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            using var storage = new TimerStorage(directory);
+            using var scheduler = new TimerScheduler(storage);
+            var item = new TimerFallbackCommandItem(scheduler);
+            var now = new DateTimeOffset(2026, 11, 28, 15, 29, 59, TimeSpan.Zero);
+            item.UpdateQuery("Tea until 15:30", now, TimeZoneInfo.Utc);
+            Assert.True(item.HasCreationQuery);
+
+            var command = Assert.IsType<TimerFallbackCommand>(item.Command);
+            var result = command.Invoke(now.AddSeconds(1));
+            Assert.True(result.Args is ToastArgs { Result.Kind: CommandResultKind.KeepOpen });
+            Assert.Empty(scheduler.GetTimersSnapshot());
         }
         finally
         {

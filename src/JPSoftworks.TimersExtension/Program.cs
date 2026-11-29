@@ -2,8 +2,10 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System.Globalization;
 using System.Threading.Tasks;
 using JPSoftworks.CommandPalette.Extensions.Toolkit;
+using JPSoftworks.TimersExtension.Resources;
 using JPSoftworks.TimersExtension.Services;
 using Shmuelie.WinRTServer;
 using Shmuelie.WinRTServer.StrategyBased;
@@ -15,6 +17,7 @@ internal static class Program
     [MTAThread]
     public static async Task Main(string[] args)
     {
+        Strings.Culture = ResourceCulture.Resolve(CultureInfo.CurrentUICulture);
         var host = ExtensionHostRunner.CreateBuilder(args,
                 new ExtensionHostRunnerParameters
                 {
