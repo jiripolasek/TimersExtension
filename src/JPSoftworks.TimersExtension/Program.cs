@@ -4,6 +4,9 @@
 
 using System.Threading.Tasks;
 using JPSoftworks.CommandPalette.Extensions.Toolkit;
+using JPSoftworks.TimersExtension.Services;
+using Shmuelie.WinRTServer;
+using Shmuelie.WinRTServer.StrategyBased;
 
 namespace JPSoftworks.TimersExtension;
 
@@ -12,14 +15,38 @@ internal static class Program
     [MTAThread]
     public static async Task Main(string[] args)
     {
-        await ExtensionHostRunner.CreateBuilder(args,
+        var host = ExtensionHostRunner.CreateBuilder(args,
                 new ExtensionHostRunnerParameters
                 {
                     PublisherMoniker = "JPSoftworks",
                     ProductMoniker = "TimersExtension",
                     EnableEfficiencyMode = false
                 })
-            .AddHostedExtensionFactory(context => new TimersExtension(context.ExtensionDisposedEvent))
-            .RunAsync();
+            .AddHostedExtensionFactory(context => new TimersExtension(context.ExtensionDisposedEvent));
+
+        if (Array.IndexOf(args, "-RegisterProcessAsComServer") < 0)
+        {
+            await host.RunAsync();
+            return;
+        }
+
+        var notifications = new ComServer();
+        try
+        {
+            // The host resumes all registered COM classes once the timer services are ready.
+            notifications.RegisterClass<AlarmNotificationActivator, INotificationActivationCallback>();
+            await host.RunAsync();
+        }
+        finally
+        {
+            try
+            {
+                notifications.UnsafeDispose();
+            }
+            finally
+            {
+                TimerServices.Dispose();
+            }
+        }
     }
 }

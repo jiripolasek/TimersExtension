@@ -5,7 +5,7 @@
 // ------------------------------------------------------------
 
 using System.Diagnostics;
-using System.Linq;
+using System.Globalization;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,7 +60,11 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         {
             lock (this._gate)
             {
-                this._requests[request.AlarmId] = request;
+                if (!this._requests.TryAdd(request.AlarmId, request))
+                {
+                    return;
+                }
+
                 if (!request.IsSilent)
                 {
                     this._currentAudioAlarmId = request.AlarmId;
@@ -145,7 +149,6 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         if (!request.IsMissed)
         {
             toast.Dismissed += this.OnToastDismissed;
-            toast.Activated += this.OnToastActivated;
             toast.Failed += this.OnToastFailed;
         }
 
@@ -176,15 +179,17 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         var stopLabel = SecurityElement.Escape(Strings.Action_Stop);
         var snoozeLabel = SecurityElement.Escape(Strings.Action_SnoozeFiveMinutes);
         var restartLabel = SecurityElement.Escape(Strings.Action_Restart);
+        var target = FormattableString.Invariant($"{request.AlarmId:D}|{request.TimerId:D}|{request.FinishedAt:O}");
         var actions = $"""
                        <actions>
-                           <action content="{snoozeLabel}" arguments="action=snooze"/>
-                           <action content="{stopLabel}" arguments="action=stop"/>
-                           <action content="{restartLabel}" arguments="action=restart"/>
+                           <action content="{snoozeLabel}" arguments="snooze|{target}"/>
+                           <action content="{stopLabel}" arguments="stop|{target}"/>
+                           <action content="{restartLabel}" arguments="restart|{target}"/>
                        </actions>
                        """;
 
-        return CreateToast(request.Title, request.Message, " duration=\"long\" scenario=\"alarm\"", actions);
+        return CreateToast(request.Title, request.Message,
+            $" duration=\"long\" scenario=\"alarm\" launch=\"stop|{target}\"", actions);
     }
 
     internal static void ShowNotice(string title, string message) =>
@@ -193,7 +198,7 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
     private static ToastNotification CreateToast(
         string title,
         string message,
-        string attributes = "",
+        string attributes = " activationType=\"protocol\" launch=\"x-cmdpal://\"",
         string actions = "")
     {
         var xml = $"""
@@ -228,18 +233,65 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         this.AlarmClosed?.Invoke(this.CreateResult(alarmId, kind));
     }
 
-    private void OnToastActivated(ToastNotification sender, object args)
+    internal void ActivateToast(string? arguments)
     {
-        var alarmId = Guid.TryParse(sender.Tag, out var id) ? id : Guid.Empty;
-        this.StopAlarmPlayback(alarmId);
-
-        if (args is ToastActivatedEventArgs activated)
+        if (arguments?.Split('|') is not [var action, var alarm, var timer, var completion]
+            || !Guid.TryParseExact(alarm, "D", out var alarmId) || alarmId == Guid.Empty
+            || !Guid.TryParseExact(timer, "D", out var timerId) || timerId == Guid.Empty)
         {
-            this.AlarmClosed?.Invoke(this.CreateResult(alarmId, GetActivationKind(activated.Arguments)));
             return;
         }
 
-        this.AlarmClosed?.Invoke(this.CreateResult(alarmId, AlarmClosedKind.Stopped));
+        AlarmClosedKind? kind = action switch
+        {
+            "snooze" => AlarmClosedKind.Snooze,
+            "stop" => AlarmClosedKind.Stopped,
+            "restart" => AlarmClosedKind.Restart,
+            _ => null
+        };
+        if (kind is null)
+        {
+            return;
+        }
+
+        DateTimeOffset? finishedAt = null;
+        if (completion.Length > 0)
+        {
+            if (!DateTimeOffset.TryParseExact(completion, "O", CultureInfo.InvariantCulture, DateTimeStyles.None,
+                    out var timestamp))
+            {
+                return;
+            }
+
+            finishedAt = timestamp;
+        }
+
+        AlarmResult result;
+        lock (this._gate)
+        {
+            if (this._requests.TryGetValue(alarmId, out var request))
+            {
+                if (request.TimerId != timerId || request.FinishedAt != finishedAt)
+                {
+                    return;
+                }
+
+                this._requests.Remove(alarmId);
+                result = request.ToResult(kind.Value);
+            }
+            else if (finishedAt.HasValue)
+            {
+                // Notification Center can deliver a click after the original process exits.
+                result = new AlarmResult(timerId, TimeSpan.Zero, kind.Value) { FinishedAt = finishedAt };
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        this.StopAlarmPlayback(alarmId);
+        this.AlarmClosed?.Invoke(result);
     }
 
     private void OnToastFailed(ToastNotification sender, ToastFailedEventArgs args)
@@ -382,28 +434,6 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         }
 
         return request?.ToResult(kind) ?? new AlarmResult(Guid.Empty, TimeSpan.Zero, kind);
-    }
-
-    private static Dictionary<string, string> ParseArguments(string args)
-    {
-        return args
-            .Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(p => p.Split('=', 2))
-            .Where(p => p.Length == 2)
-            .ToDictionary(p => p[0], p => p[1], StringComparer.OrdinalIgnoreCase);
-    }
-
-    internal static AlarmClosedKind GetActivationKind(string arguments)
-    {
-        var parsedArguments = ParseArguments(arguments);
-        return parsedArguments.TryGetValue("action", out var action)
-            ? action.ToLowerInvariant() switch
-            {
-                "restart" => AlarmClosedKind.Restart,
-                "snooze" => AlarmClosedKind.Snooze,
-                _ => AlarmClosedKind.Stopped
-            }
-            : AlarmClosedKind.Stopped;
     }
 
     public async ValueTask DisposeAsync()

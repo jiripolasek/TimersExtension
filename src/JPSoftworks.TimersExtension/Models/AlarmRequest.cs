@@ -57,6 +57,7 @@ public sealed record AlarmRequest
 
         return new AlarmRequest
         {
+            AlarmId = completion.AlarmId,
             TimerId = timer.Id,
             TimerName = timer.Name,
             FinishedAt = completion.FinishedAt,

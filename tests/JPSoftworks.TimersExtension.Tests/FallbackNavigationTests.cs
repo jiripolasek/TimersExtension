@@ -485,6 +485,7 @@ public sealed class FallbackNavigationTests
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
             var shown = new HashSet<Guid>();
             using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id));
+            using var subscription = new TimerAlarmSubscription(timers, alarms, TimerServices.Settings);
             using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
             var targetAlarm = AlarmRequest.FromTimer(target, isSilent: true);
             var otherAlarm = AlarmRequest.FromTimer(other, AlarmSoundCatalog.GetSoundUri("aurora.wav"), 0);

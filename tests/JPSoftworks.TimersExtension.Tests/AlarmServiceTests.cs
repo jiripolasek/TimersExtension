@@ -4,27 +4,84 @@
 //
 // ------------------------------------------------------------
 
+using System.Collections.Generic;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Services;
+using Windows.Data.Xml.Dom;
 
 namespace JPSoftworks.TimersExtension.Tests;
 
 public sealed class AlarmServiceTests
 {
     [Theory]
-    [InlineData("action=snooze", AlarmClosedKind.Snooze)]
-    [InlineData("action=restart", AlarmClosedKind.Restart)]
-    [InlineData("action=stop", AlarmClosedKind.Stopped)]
-    [InlineData("", AlarmClosedKind.Stopped)]
-    public void GetActivationKindMapsToastActions(string arguments, AlarmClosedKind expected)
+    [InlineData("action[1]", AlarmClosedKind.Snooze)]
+    [InlineData("action[2]", AlarmClosedKind.Stopped)]
+    [InlineData("action[3]", AlarmClosedKind.Restart)]
+    [InlineData(null, AlarmClosedKind.Stopped)]
+    public void ToastClickIdentifiesTheCompletionEvenAfterReload(string? button, AlarmClosedKind expected)
     {
-        Assert.Equal(expected, AlarmService.GetActivationKind(arguments));
+        var request = AlarmRequest.FromTimer(new TimerInstance
+        {
+            Duration = TimeSpan.FromMinutes(35), State = TimerState.Finished, PausedAt = DateTimeOffset.UtcNow
+        }, volume: 0);
+        string? arguments = null;
+        using var alarms = new AlarmService(toast =>
+        {
+            var element = (XmlElement)toast.Content.SelectSingleNode(button is null ? "/toast" : $"/toast/actions/{button}");
+            arguments = element.GetAttribute(button is null ? "launch" : "arguments");
+        }, _ => { });
+        alarms.ShowAlarm(request);
+        Assert.Equal(request.AlarmId, alarms.GetRingingAlarm()?.AlarmId);
+        using var reloaded = new AlarmService(_ => { }, _ => { });
+        foreach (var service in new[] { alarms, reloaded })
+        {
+            AlarmResult? result = null;
+            service.AlarmClosed += value => result = value;
+            service.ActivateToast(arguments);
+
+            Assert.NotNull(result);
+            Assert.Equal(expected, result.Kind);
+            Assert.Equal(request.TimerId, result.TimerId);
+            Assert.Equal(request.FinishedAt, result.FinishedAt);
+        }
+
+        Assert.Null(alarms.GetRingingAlarm());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("action=snooze")]
+    [InlineData("restart|invalid|invalid|invalid")]
+    [InlineData("restart|1a4acdd2-ec80-4482-a9aa-fefa34d07059|a35bb575-2152-4a53-bb72-cfb6d123fa8c|")]
+    [InlineData("restart|1a4acdd2-ec80-4482-a9aa-fefa34d07059|a35bb575-2152-4a53-bb72-cfb6d123fa8c|invalid")]
+    public void UntargetedClickIsIgnored(string? arguments)
+    {
+        using var alarms = new AlarmService(_ => { }, _ => { });
+        alarms.AlarmClosed += _ => Assert.Fail("An untargeted click closed an alarm.");
+        alarms.ActivateToast(arguments);
     }
 
     [Fact]
     public void SnoozeDurationIsFiveMinutes()
     {
         Assert.Equal(TimeSpan.FromMinutes(5), AlarmService.SnoozeDuration);
+    }
+
+    [Fact]
+    public void MultipleProvidersShowOneToastForTheSameCompletion()
+    {
+        var shown = new List<Guid>();
+        using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), _ => { });
+        var timer = new TimerInstance
+        {
+            Duration = TimeSpan.FromMinutes(1), State = TimerState.Finished, PausedAt = DateTimeOffset.UtcNow
+        };
+        var completion = new TimerFinishedEventArgs(timer);
+        var first = AlarmRequest.FromTimer(completion, isSilent: true);
+        alarms.ShowAlarm(first);
+        alarms.ShowAlarm(AlarmRequest.FromTimer(completion, isSilent: true));
+
+        Assert.Equal(first.AlarmId, Assert.Single(shown));
     }
 
     [Theory]

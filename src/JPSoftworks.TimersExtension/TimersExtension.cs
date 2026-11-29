@@ -49,32 +49,13 @@ public sealed partial class TimersExtension : IExtension, IDisposable
         }
 
         this._disposed = true;
-        List<Exception>? errors = null;
         try
         {
             this._provider.Dispose();
         }
-        catch (Exception ex)
-        {
-            (errors ??= []).Add(ex);
-        }
-
-        try
-        {
-            TimerServices.Dispose();
-        }
-        catch (Exception ex)
-        {
-            (errors ??= []).Add(ex);
-        }
         finally
         {
             this._extensionDisposedEvent.Set();
-        }
-
-        if (errors is not null)
-        {
-            throw new AggregateException("The timers extension failed to dispose cleanly.", errors);
         }
     }
 }
