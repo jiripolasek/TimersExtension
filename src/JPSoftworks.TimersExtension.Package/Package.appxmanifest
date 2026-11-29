@@ -5,8 +5,9 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 rescap">
+  IgnorableNamespaces="uap uap3 desktop rescap">
 
   <Identity
     Name="JiriPolasek.TimersforCommandPalette"
@@ -47,9 +48,13 @@
           <com:ComServer>
             <com:ExeServer Executable="JPSoftworks.TimersExtension\JPSoftworks.TimersExtension.exe" Arguments="-RegisterProcessAsComServer" DisplayName="ms-resource:ProviderDisplayName">
               <com:Class Id="668718db-b6d3-4818-86f0-12ed8e5780cb" DisplayName="ms-resource:ProviderDisplayName" />
+              <com:Class Id="8aa216ac-2003-4616-b779-a77eadaf46e4" DisplayName="ms-resource:ProviderDisplayName" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="8aa216ac-2003-4616-b779-a77eadaf46e4" />
+        </desktop:Extension>
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.commandpalette"
             Id="ID"

@@ -156,6 +156,56 @@ public sealed class TimerSchedulerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(20, false)]
+    public async Task TwoProvidersShowEachTimerNotificationOnce(int minutesOverdue, bool dismissImmediately)
+    {
+        var timer = new TimerInstance
+        {
+            Duration = TimeSpan.FromMinutes(5), State = TimerState.Running, AlarmSoundId = "silent",
+            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5 - minutesOverdue)
+        };
+        using (var seed = new TimerStorage(this._directory))
+        {
+            seed.SaveTimers([timer]);
+        }
+
+        using var storage = new TimerStorage(this._directory);
+        var clock = new ManualRefreshTimeProvider();
+        var delays = new ControlledDelay();
+        using var scheduler = new TimerScheduler(storage, delays.WaitAsync, clock);
+        using var stopwatchStorage = new StopwatchStorage(this._directory);
+        using var stopwatches = new StopwatchScheduler(stopwatchStorage);
+        var shown = new List<Guid>();
+        Action<Guid>? dismiss = null;
+        using var alarms = new AlarmService(toast =>
+        {
+            var id = Guid.Parse(toast.Tag);
+            shown.Add(id);
+            dismiss?.Invoke(id);
+        }, _ => { });
+        if (dismissImmediately)
+        {
+            dismiss = alarms.DismissAlarm;
+        }
+
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
+        using var first = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms);
+        using var second = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms);
+        scheduler.Initialize();
+
+        var firstAlarm = Assert.Single(shown);
+        first.Dispose();
+        var restarted = scheduler.Restart(timer.Id)!;
+        await delays.NextAsync();
+        restarted.StartedAt -= restarted.Duration + TimeSpan.FromSeconds(1);
+        Assert.True(clock.Fire());
+        Assert.Equal(2, shown.Count);
+        Assert.NotEqual(firstAlarm, shown[1]);
+    }
+
+    [Theory]
     [InlineData("restart")]
     [InlineData("extend")]
     [InlineData("delete")]
@@ -174,7 +224,7 @@ public sealed class TimerSchedulerTests : IDisposable
         scheduler.Initialize();
         var shown = new HashSet<Guid>();
         using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id));
-        using var page = new TimersIndexPage(scheduler, alarms, new RepeatLastTimerCommand(scheduler));
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
         var firstAlarm = AlarmRequest.FromTimer(first, isSilent: true);
         var secondAlarm = AlarmRequest.FromTimer(second, isSilent: true);
         alarms.ShowAlarm(firstAlarm);
@@ -240,7 +290,7 @@ public sealed class TimerSchedulerTests : IDisposable
             scheduler.Restart(overdue.Id);
             shown.Add(Guid.Parse(toast.Tag));
         }, id => shown.Remove(id));
-        using var page = new TimersIndexPage(scheduler, alarms, new RepeatLastTimerCommand(scheduler));
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
 
         scheduler.Initialize();
 

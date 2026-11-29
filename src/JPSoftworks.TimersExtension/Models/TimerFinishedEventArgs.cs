@@ -10,6 +10,7 @@ public sealed class TimerFinishedEventArgs : EventArgs
 {
     public TimerInstance Timer { get; }
 
+    internal Guid AlarmId { get; } = Guid.NewGuid();
     internal TimeSpan CountdownDuration { get; }
     internal bool WasSnoozed { get; }
     internal string? AlarmSoundId { get; }

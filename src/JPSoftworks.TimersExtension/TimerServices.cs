@@ -19,6 +19,7 @@ internal static class TimerServices
     private static StopwatchStorage? _stopwatchStorage;
     private static StopwatchScheduler? _stopwatchScheduler;
     private static AlarmService? _alarmService;
+    private static TimerAlarmSubscription? _timerAlarms;
 
     public static SettingsManager Settings
     {
@@ -91,6 +92,7 @@ internal static class TimerServices
             _stopwatchStorage = new StopwatchStorage(baseDir);
             _stopwatchScheduler = new StopwatchScheduler(_stopwatchStorage);
             _alarmService = new AlarmService();
+            _timerAlarms = new TimerAlarmSubscription(_scheduler, _alarmService, _settings);
             _settings.AlarmPreviewRequested += Settings_AlarmPreviewRequested;
         }
     }
@@ -128,6 +130,8 @@ internal static class TimerServices
             storage = _storage;
 
             _settings.AlarmPreviewRequested -= Settings_AlarmPreviewRequested;
+            _timerAlarms?.Dispose();
+            _timerAlarms = null;
             _alarmService = null;
             _stopwatchScheduler = null;
             _scheduler = null;

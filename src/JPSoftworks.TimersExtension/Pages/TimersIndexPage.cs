@@ -10,7 +10,6 @@ using JPSoftworks.TimersExtension.Commands;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Resources;
 using JPSoftworks.TimersExtension.Services;
-using AlarmRequest = JPSoftworks.TimersExtension.Models.AlarmRequest;
 
 namespace JPSoftworks.TimersExtension.Pages;
 
@@ -38,7 +37,6 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
     private readonly Dictionary<Guid, TimerInstanceListItem> _timerItems = [];
 
     private readonly TimerScheduler _timerScheduler;
-    private readonly AlarmService _alarmService;
     private readonly ListItem _createTimerItem;
     private readonly ListItem _startFiveMinutesItem;
     private readonly TimerFallbackCommandItem _queryTimerCommandItem;
@@ -58,7 +56,6 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         InvokableCommand repeatLastTimerCommand)
     {
         this._timerScheduler = timerScheduler;
-        this._alarmService = alarmService;
         this._createTimerItem = new ListItem(new EditTimerPage(this._timerScheduler))
         {
             Title = Strings.Action_NewTimer, Icon = Icons.NewTimer
@@ -75,7 +72,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         this._queryTimerItem = new ListItem(this._queryTimerCommandItem) { Icon = Icons.NewTimer };
         var stopAllCommand = new AnonymousCommand(() =>
         {
-            this._alarmService.StopAlarm();
+            alarmService.StopAlarm();
             this._timerScheduler.StopAll();
         }) { Name = Strings.Action_StopAllTimers, Icon = Icons.StopStopwatch, Result = CommandResult.KeepOpen() };
         var clearAllCommand = new AnonymousCommand(this._timerScheduler.ClearAll)
@@ -120,11 +117,8 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         this.EmptyContent
             = new CommandItem(new NoOpCommand()) { Title = Strings.Page_Timers_NoMatches, Icon = this.Icon };
 
-        this._timerScheduler.TimersChanged += this.TimerScheduler_TimersChanged;
-        this._timerScheduler.TemplatesChanged += this.TimerScheduler_TemplatesChanged;
-        this._timerScheduler.TimerFinished += this.TimerSchedulerOnTimerFinished;
-
-        this._alarmService.AlarmClosed += this._timerScheduler.HandleAlarmClosed;
+        this._timerScheduler.TimersChanged += this.Scheduler_Changed;
+        this._timerScheduler.TemplatesChanged += this.Scheduler_Changed;
     }
 
     private void Filters_PropChanged(object sender, IPropChangedEventArgs args)
@@ -132,32 +126,6 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         if (args.PropertyName == nameof(this.Filters.CurrentFilterId))
         {
             this.RaiseItemsChanged();
-        }
-    }
-
-    private void TimerSchedulerOnTimerFinished(object? sender, TimerFinishedEventArgs e)
-    {
-        if (!this._timerScheduler.IsCurrentCompletion(e.Timer.Id, e.FinishedAt))
-        {
-            return;
-        }
-
-        var request = AlarmRequest.FromTimer(
-            e,
-            TimerServices.Settings.AlarmSoundUri,
-            TimerServices.Settings.AlarmVolume,
-            TimerServices.Settings.IsAlarmSilent);
-        try
-        {
-            this._alarmService.ShowAlarm(request);
-        }
-        finally
-        {
-            // The countdown can change while Windows is displaying the notification.
-            if (!this._timerScheduler.IsCurrentCompletion(e.Timer.Id, e.FinishedAt))
-            {
-                this._alarmService.DismissAlarm(request.AlarmId);
-            }
         }
     }
 
@@ -182,16 +150,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         }
     }
 
-    private void TimerScheduler_TemplatesChanged(object? sender, EventArgs e)
-    {
-        this.RaiseItemsChanged();
-    }
-
-    private void TimerScheduler_TimersChanged(object? sender, EventArgs e)
-    {
-        this._alarmService.DismissStaleAlarms(this._timerScheduler);
-        this.RaiseItemsChanged();
-    }
+    private void Scheduler_Changed(object? sender, EventArgs e) => this.RaiseItemsChanged();
 
     public override void UpdateSearchText(string oldSearch, string newSearch)
     {
@@ -444,10 +403,8 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
 
     public void Dispose()
     {
-        this._timerScheduler.TimersChanged -= this.TimerScheduler_TimersChanged;
-        this._timerScheduler.TemplatesChanged -= this.TimerScheduler_TemplatesChanged;
-        this._timerScheduler.TimerFinished -= this.TimerSchedulerOnTimerFinished;
-        this._alarmService.AlarmClosed -= this._timerScheduler.HandleAlarmClosed;
+        this._timerScheduler.TimersChanged -= this.Scheduler_Changed;
+        this._timerScheduler.TemplatesChanged -= this.Scheduler_Changed;
         this._filters.PropChanged -= this.Filters_PropChanged;
 
         foreach (var item in this._timerItems.Values)
