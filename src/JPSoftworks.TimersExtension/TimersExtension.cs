@@ -14,12 +14,12 @@ public sealed partial class TimersExtension : IExtension, IDisposable
 {
     private readonly ManualResetEvent _extensionDisposedEvent;
 
-    private readonly TimersExtensionCommandsProvider _provider = new();
+    private readonly TimersExtensionCommandsProvider _provider;
     private bool _disposed;
 
     public TimersExtension(ManualResetEvent extensionDisposedEvent)
+        : this(extensionDisposedEvent, new TimersExtensionCommandsProvider())
     {
-        this._extensionDisposedEvent = extensionDisposedEvent;
         TimerServices.Storage.InitializeStarterTemplates(TimerServices.Settings.FilePath);
         TimerServices.Scheduler.Initialize();
         TimerServices.StopwatchScheduler.Initialize();
@@ -30,6 +30,12 @@ public sealed partial class TimersExtension : IExtension, IDisposable
                 : Strings.Storage_ReadOnlyMessage;
             NotificationQueue.InvokeSafely(() => AlarmService.ShowNotice(Strings.Storage_ReadOnlyTitle, message));
         }
+    }
+
+    internal TimersExtension(ManualResetEvent extensionDisposedEvent, TimersExtensionCommandsProvider provider)
+    {
+        this._extensionDisposedEvent = extensionDisposedEvent;
+        this._provider = provider;
     }
 
     public object? GetProvider(ProviderType providerType)
