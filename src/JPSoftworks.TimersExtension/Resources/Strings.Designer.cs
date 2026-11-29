@@ -1124,6 +1124,33 @@ namespace JPSoftworks.TimersExtension.Resources {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Choose how long the alarm first rings when Limit alarm ringing is on..
+        /// </summary>
+        internal static string Setting_AlarmRingDuration_Description {
+            get {
+                return ResourceManager.GetString("Setting.AlarmRingDuration.Description", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0} seconds.
+        /// </summary>
+        internal static string Setting_AlarmRingDuration_SecondsFormat {
+            get {
+                return ResourceManager.GetString("Setting.AlarmRingDuration.SecondsFormat", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Alarm ring duration.
+        /// </summary>
+        internal static string Setting_AlarmRingDuration_Title {
+            get {
+                return ResourceManager.GetString("Setting.AlarmRingDuration.Title", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Choose the sound used when a timer finishes. Saving a new audible choice plays a short preview..
         /// </summary>
         internal static string Setting_AlarmSound_Description {
@@ -1195,6 +1222,24 @@ namespace JPSoftworks.TimersExtension.Resources {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to After the first ring, pause for a quarter of the original timer duration (15 seconds to 5 minutes), then ring once more for 5 seconds..
+        /// </summary>
+        internal static string Setting_LimitAlarmRinging_Description {
+            get {
+                return ResourceManager.GetString("Setting.LimitAlarmRinging.Description", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Limit alarm ringing.
+        /// </summary>
+        internal static string Setting_LimitAlarmRinging_Title {
+            get {
+                return ResourceManager.GetString("Setting.LimitAlarmRinging.Title", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to Show progress on running timer icons..
         /// </summary>

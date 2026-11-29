@@ -37,7 +37,7 @@ internal sealed partial class TimerAlarmSubscription : IDisposable
             this._settings.IsAlarmSilent);
         try
         {
-            this._alarms.ShowAlarm(request);
+            this._alarms.ShowAlarm(request, this._settings.LimitAlarmRinging ? this._settings.AlarmRingDuration : null);
         }
         finally
         {

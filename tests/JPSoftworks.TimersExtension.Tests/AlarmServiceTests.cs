@@ -5,6 +5,8 @@
 // ------------------------------------------------------------
 
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Services;
 using Windows.Data.Xml.Dom;
@@ -102,5 +104,111 @@ public sealed class AlarmServiceTests
 
         Assert.Equal(!isMissed, toast.Content.GetXml().Contains("scenario=\"alarm\"", StringComparison.Ordinal));
         Assert.Equal(isMissed ? 0u : 3u, toast.Content.GetElementsByTagName("action").Length);
+    }
+
+    [Theory]
+    [InlineData(20, null, 15)]
+    [InlineData(240, 30, 60)]
+    [InlineData(3600, 5, 300)]
+    public async Task LimitedAlarmRingsTwiceAndLeavesTheNotificationAvailable(
+        int originalSeconds, int? initialRingSeconds, int expectedPauseSeconds)
+    {
+        var clock = new ManualRefreshTimeProvider();
+        var shown = new List<Guid>();
+        using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id), clock);
+        var request = CreateRequest() with { OriginalDuration = TimeSpan.FromSeconds(originalSeconds) };
+        var closed = new List<AlarmResult>();
+        alarms.AlarmClosed += closed.Add;
+
+        if (initialRingSeconds is { } seconds)
+        {
+            alarms.ShowAlarm(request, TimeSpan.FromSeconds(seconds));
+        }
+        else
+        {
+            alarms.ShowAlarm(request);
+        }
+
+        await WaitForAsync(() => alarms.IsPlaying);
+        Assert.Equal(TimeSpan.FromSeconds(initialRingSeconds ?? 10), clock.DueTime);
+        Assert.True(clock.Fire());
+
+        await WaitForAsync(() => !alarms.IsPlaying);
+        Assert.Equal(TimeSpan.FromSeconds(expectedPauseSeconds), clock.DueTime);
+        Assert.Same(request, alarms.GetRingingAlarm());
+        Assert.Equal(request.AlarmId, Assert.Single(shown));
+        Assert.True(clock.Fire());
+
+        await WaitForAsync(() => alarms.IsPlaying);
+        Assert.Equal(TimeSpan.FromSeconds(5), clock.DueTime);
+        Assert.True(clock.Fire());
+
+        await WaitForAsync(() => !alarms.IsPlaying);
+        Assert.Null(alarms.GetRingingAlarm());
+        Assert.True(clock.Disposed);
+        Assert.Equal(request.AlarmId, Assert.Single(shown));
+        Assert.Empty(closed);
+    }
+
+    [Theory]
+    [InlineData("dismiss")]
+    [InlineData("stop")]
+    [InlineData("replace")]
+    public async Task AQuietAlarmCannotRingAgainAfterItsPlaybackIsCanceled(string action)
+    {
+        var clock = new ManualRefreshTimeProvider();
+        var shown = new List<Guid>();
+        using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id), clock);
+        var request = CreateRequest();
+        alarms.ShowAlarm(request);
+        await WaitForAsync(() => alarms.IsPlaying);
+        Assert.True(clock.Fire());
+        await WaitForAsync(() => !alarms.IsPlaying);
+
+        if (action == "replace")
+        {
+            var next = CreateRequest();
+            alarms.ShowAlarm(next, initialRingDuration: null);
+            await WaitForAsync(() => alarms.IsPlaying);
+            Assert.Same(next, alarms.GetRingingAlarm());
+        }
+        else
+        {
+            if (action == "dismiss")
+            {
+                Assert.True(alarms.TryDismissRingingAlarm());
+            }
+            else
+            {
+                alarms.StopAlarm();
+            }
+
+            await WaitForAsync(() => clock.Disposed);
+            Assert.Null(alarms.GetRingingAlarm());
+            Assert.False(alarms.IsPlaying);
+        }
+
+        Assert.True(clock.Disposed);
+        Assert.False(clock.Fire());
+        Assert.Equal(action != "dismiss", shown.Contains(request.AlarmId));
+    }
+
+    private static AlarmRequest CreateRequest() => new()
+    {
+        TimerId = Guid.NewGuid(),
+        Title = "Tea",
+        Message = "Finished",
+        OriginalDuration = TimeSpan.FromMinutes(4),
+        SoundUri = AlarmSoundCatalog.GetSoundUri("aurora.wav"),
+        Volume = 0
+    };
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
     }
 }

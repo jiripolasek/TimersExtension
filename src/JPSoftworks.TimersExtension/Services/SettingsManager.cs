@@ -16,6 +16,7 @@ internal sealed class SettingsManager : JsonSettingsManager
     public event EventHandler? AlarmPreviewRequested;
     public event EventHandler? TimerPresentationChanged;
     private const string DefaultNamespace = "jpsoftworks.timersextension";
+    private static readonly int[] AlarmRingSecondsChoices = [5, 10, 15, 30, 60];
 
     private readonly ChoiceSetSetting _alarmSound = new(
         Namespaced(nameof(AlarmSoundId)),
@@ -35,6 +36,23 @@ internal sealed class SettingsManager : JsonSettingsManager
             new ChoiceSetSetting.Choice(Strings.Setting_AlarmVolume_Medium, "0.5"),
             new ChoiceSetSetting.Choice(Strings.Setting_AlarmVolume_Low, "0.25")
         ]);
+
+    private readonly ToggleSetting _limitAlarmRinging = new(
+        Namespaced(nameof(LimitAlarmRinging)),
+        Strings.Setting_LimitAlarmRinging_Title,
+        Strings.Setting_LimitAlarmRinging_Description,
+        true);
+
+    private readonly ChoiceSetSetting _alarmRingDuration = new(
+        Namespaced(nameof(AlarmRingDuration)),
+        Strings.Setting_AlarmRingDuration_Title,
+        Strings.Setting_AlarmRingDuration_Description,
+        AlarmRingSecondsChoices.Select(seconds => new ChoiceSetSetting.Choice(
+            ResourceFormatter.Format(Strings.Setting_AlarmRingDuration_SecondsFormat, seconds),
+            seconds.ToString(CultureInfo.InvariantCulture))).ToList())
+    {
+        Value = AlarmService.DefaultAlarmRingSeconds.ToString(CultureInfo.InvariantCulture)
+    };
 
     private readonly ChoiceSetSetting _timerSeconds = new(
         Namespaced(nameof(TimerSecondsDisplay)),
@@ -93,6 +111,14 @@ internal sealed class SettingsManager : JsonSettingsManager
         ? Math.Clamp(volume, 0.0, 1.0)
         : 1.0;
 
+    public bool LimitAlarmRinging => this._limitAlarmRinging.Value;
+
+    public TimeSpan AlarmRingDuration => TimeSpan.FromSeconds(
+        int.TryParse(this._alarmRingDuration.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+        && AlarmRingSecondsChoices.Contains(seconds)
+            ? seconds
+            : AlarmService.DefaultAlarmRingSeconds);
+
     public string TimerSecondsDisplay =>
         this._timerSeconds.Value switch
         {
@@ -119,6 +145,8 @@ internal sealed class SettingsManager : JsonSettingsManager
 
         this.Settings.Add(this._alarmSound);
         this.Settings.Add(this._alarmVolume);
+        this.Settings.Add(this._limitAlarmRinging);
+        this.Settings.Add(this._alarmRingDuration);
         this.Settings.Add(this._timerSeconds);
         this.Settings.Add(this._animatedTimerIcons);
         this.Settings.Add(this._countdownProgress);
@@ -128,6 +156,7 @@ internal sealed class SettingsManager : JsonSettingsManager
         this.LoadSettings();
         this._alarmSound.Value = this.AlarmSoundId;
         this._alarmVolume.Value = this.AlarmVolume.ToString("0.##", CultureInfo.InvariantCulture);
+        this._alarmRingDuration.Value = this.AlarmRingDuration.TotalSeconds.ToString(CultureInfo.InvariantCulture);
         this._timerSeconds.Value = this.TimerSecondsDisplay;
         this._lastAlarmSoundId = this.AlarmSoundId;
         this._lastAlarmVolume = this.AlarmVolume;

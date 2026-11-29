@@ -383,6 +383,16 @@ Finished at {1}</value>
   <data name="Setting.AlarmSound.Title" xml:space="preserve">
     <value>Alarm sound</value>
   </data>
+  <data name="Setting.AlarmRingDuration.Description" xml:space="preserve">
+    <value>Choose how long the alarm first rings when Limit alarm ringing is on.</value>
+  </data>
+  <data name="Setting.AlarmRingDuration.SecondsFormat" xml:space="preserve">
+    <value>{0} seconds</value>
+    <comment>{0} is the number of seconds the alarm first rings.</comment>
+  </data>
+  <data name="Setting.AlarmRingDuration.Title" xml:space="preserve">
+    <value>Alarm ring duration</value>
+  </data>
   <data name="Setting.AlarmVolume.Description" xml:space="preserve">
     <value>Choose the playback volume for alarm sounds and previews.</value>
   </data>
@@ -400,6 +410,12 @@ Finished at {1}</value>
   </data>
   <data name="Setting.AlarmVolume.Title" xml:space="preserve">
     <value>Alarm volume</value>
+  </data>
+  <data name="Setting.LimitAlarmRinging.Description" xml:space="preserve">
+    <value>After the first ring, pause for a quarter of the original timer duration (15 seconds to 5 minutes), then ring once more for 5 seconds.</value>
+  </data>
+  <data name="Setting.LimitAlarmRinging.Title" xml:space="preserve">
+    <value>Limit alarm ringing</value>
   </data>
   <data name="Setting.AnimatedTimerIcons.Description" xml:space="preserve">
     <value>Show progress on running timer icons.</value>
