@@ -123,6 +123,26 @@ public sealed partial class StopwatchScheduler : IDisposable
         }
     }
 
+    internal StopwatchInstance? GetStopwatchSnapshot(Guid id)
+    {
+        lock (this._gate)
+        {
+            return this._stopwatches.GetValueOrDefault(id)?.CreatePersistenceSnapshot();
+        }
+    }
+
+    internal (StopwatchInstance[] Page, Guid[] Ids) GetStopwatchPage(bool all, int offset, int count)
+    {
+        lock (this._gate)
+        {
+            var page = this._stopwatches.Values
+                .Where(item => all || item.State is StopwatchState.Running or StopwatchState.Paused)
+                .OrderByDescending(static item => item.CreatedAt).ThenBy(static item => item.Id)
+                .Skip(offset).Take(count).Select(static item => item.CreatePersistenceSnapshot()).ToArray();
+            return (page, this._stopwatches.Keys.ToArray());
+        }
+    }
+
     public StopwatchInstance Create(string? name = null)
     {
         this.EnsureInitialized();
@@ -145,7 +165,9 @@ public sealed partial class StopwatchScheduler : IDisposable
         return instance;
     }
 
-    public StopwatchInstance CreateAndStart(string? name = null)
+    public StopwatchInstance CreateAndStart(string? name = null) => this.CreateAndStart(name, snapshot: false);
+
+    internal StopwatchInstance CreateAndStart(string? name, bool snapshot)
     {
         this.EnsureInitialized();
 
@@ -153,104 +175,67 @@ public sealed partial class StopwatchScheduler : IDisposable
         var instance = new StopwatchInstance { Id = Guid.NewGuid(), Name = name ?? string.Empty, CreatedAt = now };
         instance.TransitionToRunning(now);
 
+        StopwatchInstance result;
         lock (this._gate)
         {
             this._stopwatches[instance.Id] = instance;
             this._uiUpdateTimer.SetEnabled(true);
             this.Persist();
+            result = snapshot ? instance.CreatePersistenceSnapshot() : instance;
         }
 
         NotificationQueue.Raise(this.StopwatchesChanged, this);
-        return instance;
+        return result;
     }
 
-    public void Start(Guid stopwatchId)
+    public void Start(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Running);
+
+    public void Pause(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Paused);
+
+    public void Resume(Guid stopwatchId) => this.Start(stopwatchId);
+
+    public void Stop(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Stopped);
+
+    internal (StopwatchInstance? Stopwatch, bool Changed) ChangeState(
+        Guid stopwatchId, StopwatchState target, bool snapshot = false)
     {
         this.EnsureInitialized();
         var now = DateTimeOffset.UtcNow;
+        StopwatchInstance result;
 
         lock (this._gate)
         {
             if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch))
             {
-                return;
+                return (null, false);
             }
 
-            if (stopwatch.State is not (StopwatchState.Pending or StopwatchState.Paused))
+            switch (target, stopwatch.State)
             {
-                return;
+                case (StopwatchState.Running, StopwatchState.Pending or StopwatchState.Paused):
+                    stopwatch.TransitionToRunning(now, false);
+                    this._uiUpdateTimer.SetEnabled(true);
+                    break;
+                case (StopwatchState.Paused, StopwatchState.Running):
+                    stopwatch.TransitionToPaused(now, stopwatch.Elapsed, false);
+                    this.UpdateRefreshTimer();
+                    break;
+                case (StopwatchState.Stopped, StopwatchState.Running or StopwatchState.Paused):
+                    stopwatch.TransitionToStopped(now, stopwatch.Elapsed, false);
+                    this.UpdateRefreshTimer();
+                    break;
+                default:
+                    return (snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch, false);
             }
 
-            stopwatch.TransitionToRunning(now, false);
-            this._uiUpdateTimer.SetEnabled(true);
             this.Persist();
             this._notifications.Enqueue(stopwatch.NotifyStateChanged);
+            result = snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch;
         }
 
         this._notifications.Drain();
         NotificationQueue.Raise(this.StopwatchesChanged, this);
-    }
-
-    public void Pause(Guid stopwatchId)
-    {
-        this.EnsureInitialized();
-        var now = DateTimeOffset.UtcNow;
-
-        lock (this._gate)
-        {
-            if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch))
-            {
-                return;
-            }
-
-            if (stopwatch.State != StopwatchState.Running)
-            {
-                return;
-            }
-
-            var elapsed = stopwatch.Elapsed;
-            stopwatch.TransitionToPaused(now, elapsed, false);
-            this.UpdateRefreshTimer();
-            this.Persist();
-            this._notifications.Enqueue(stopwatch.NotifyStateChanged);
-        }
-
-        this._notifications.Drain();
-        NotificationQueue.Raise(this.StopwatchesChanged, this);
-    }
-
-    public void Resume(Guid stopwatchId)
-    {
-        this.EnsureInitialized();
-        this.Start(stopwatchId); // Same logic as Start
-    }
-
-    public void Stop(Guid stopwatchId)
-    {
-        this.EnsureInitialized();
-        var now = DateTimeOffset.UtcNow;
-
-        lock (this._gate)
-        {
-            if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch))
-            {
-                return;
-            }
-
-            if (stopwatch.State is StopwatchState.Pending or StopwatchState.Stopped)
-            {
-                return;
-            }
-
-            var elapsed = stopwatch.Elapsed;
-            stopwatch.TransitionToStopped(now, elapsed, false);
-            this.UpdateRefreshTimer();
-            this.Persist();
-            this._notifications.Enqueue(stopwatch.NotifyStateChanged);
-        }
-
-        this._notifications.Drain();
-        NotificationQueue.Raise(this.StopwatchesChanged, this);
+        return (result, true);
     }
 
     public void StopAll()
@@ -315,39 +300,39 @@ public sealed partial class StopwatchScheduler : IDisposable
         NotificationQueue.Raise(this.StopwatchesChanged, this);
     }
 
-    public LapRecord? RecordLap(Guid stopwatchId)
+    public LapRecord? RecordLap(Guid stopwatchId) => this.RecordLap(stopwatchId, snapshot: false).Lap;
+
+    internal (StopwatchInstance? Stopwatch, LapRecord? Lap) RecordLap(Guid stopwatchId, bool snapshot)
     {
         this.EnsureInitialized();
         var now = DateTimeOffset.UtcNow;
-        LapRecord? lap = null;
-        StopwatchInstance? stopwatch = null;
+        LapRecord lap;
+        StopwatchInstance? stopwatch;
+        StopwatchInstance result;
 
         lock (this._gate)
         {
             if (!this._stopwatches.TryGetValue(stopwatchId, out stopwatch))
             {
-                return null;
+                return (null, null);
             }
 
             if (stopwatch.State != StopwatchState.Running)
             {
-                return null;
+                return (snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch, null);
             }
 
             lap = stopwatch.RecordLap(now, false);
             this.Persist();
             this._notifications.Enqueue(stopwatch.NotifyLapsChanged);
+            result = snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch;
         }
 
         this._notifications.Drain();
         NotificationQueue.Raise(this.StopwatchesChanged, this);
 
-        if (lap is not null && stopwatch is not null)
-        {
-            this.LapRecorded?.Invoke(this, new LapRecordedEventArgs(stopwatch, lap));
-        }
-
-        return lap;
+        this.LapRecorded?.Invoke(this, new LapRecordedEventArgs(stopwatch, lap));
+        return (result, lap);
     }
 
     public void Remove(Guid stopwatchId)

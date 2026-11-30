@@ -6,6 +6,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
@@ -437,15 +438,34 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         }
     }
 
-    internal bool TryDismissRingingAlarm()
+    internal HashSet<(Guid TimerId, DateTimeOffset? FinishedAt)> GetPendingAlarms()
     {
-        if (this.GetRingingAlarm() is not { } alarm)
+        lock (this._gate)
         {
-            return false;
+            return this._requests.Values.Select(static request => (request.TimerId, request.FinishedAt)).ToHashSet();
+        }
+    }
+
+    internal bool TryDismissRingingAlarm() => this.TryDismissTimerAlarm() is not null;
+
+    internal AlarmRequest? TryDismissTimerAlarm(Guid? timerId = null)
+    {
+        AlarmRequest? alarm;
+        lock (this._gate)
+        {
+            alarm = timerId is { } target
+                ? this._requests.Values.Where(request => request.TimerId == target).MaxBy(request => request.FinishedAt)
+                : this.GetRingingAlarm();
+            if (alarm is null)
+            {
+                return null;
+            }
+
+            this._requests.Remove(alarm.AlarmId);
         }
 
-        this.DismissAlarm(alarm.AlarmId);
-        return true;
+        this.RemoveAlarmNotification(alarm.AlarmId);
+        return alarm;
     }
 
     internal void DismissAlarm(Guid alarmId)
@@ -455,6 +475,11 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
             this._requests.Remove(alarmId);
         }
 
+        this.RemoveAlarmNotification(alarmId);
+    }
+
+    private void RemoveAlarmNotification(Guid alarmId)
+    {
         this.StopAlarmPlayback(alarmId);
         NotificationQueue.InvokeSafely(() => this._removeToast(alarmId));
     }

@@ -26,7 +26,7 @@ internal static class TimerServices
     {
         lock (Gate)
         {
-            _cliServer ??= new TimerCliServer(Scheduler);
+            _cliServer ??= new TimerCliServer(Scheduler, StopwatchScheduler, AlarmService);
         }
     }
 

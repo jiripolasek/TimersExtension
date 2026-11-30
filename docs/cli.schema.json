@@ -12,24 +12,50 @@
       "maxItems": 100,
       "items": { "$ref": "#/$defs/timer" }
     },
+    "stopwatch": { "$ref": "#/$defs/stopwatch" },
+    "stopwatches": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/stopwatch" }
+    },
+    "templates": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/template" }
+    },
+    "dismissedTimerId": { "type": "string", "format": "uuid" },
     "nextOffset": { "type": "integer", "minimum": 1 },
     "error": { "$ref": "#/$defs/error" }
+  },
+  "dependentSchemas": {
+    "nextOffset": { "anyOf": [{ "required": ["timers"] }, { "required": ["stopwatches"] }, { "required": ["templates"] }] }
   },
   "oneOf": [
     {
       "properties": { "ok": { "const": true } },
-      "required": ["timer"],
-      "not": { "anyOf": [{ "required": ["timers"] }, { "required": ["nextOffset"] }, { "required": ["error"] }] }
-    },
-    {
-      "properties": { "ok": { "const": true } },
-      "required": ["timers"],
-      "not": { "anyOf": [{ "required": ["timer"] }, { "required": ["error"] }] }
+      "oneOf": [
+        { "required": ["timer"] },
+        { "required": ["timers"] },
+        { "required": ["stopwatch"] },
+        { "required": ["stopwatches"] },
+        { "required": ["templates"] },
+        { "required": ["dismissedTimerId"] }
+      ],
+      "not": { "required": ["error"] }
     },
     {
       "properties": { "ok": { "const": false } },
       "required": ["error"],
-      "not": { "anyOf": [{ "required": ["timer"] }, { "required": ["timers"] }, { "required": ["nextOffset"] }] }
+      "not": {
+        "anyOf": [
+          { "required": ["timer"] },
+          { "required": ["timers"] },
+          { "required": ["stopwatch"] },
+          { "required": ["stopwatches"] },
+          { "required": ["templates"] },
+          { "required": ["dismissedTimerId"] }
+        ]
+      }
     }
   ],
   "$defs": {
@@ -43,7 +69,48 @@
         "durationSeconds": { "type": "number", "minimum": 0 },
         "remainingSeconds": { "type": "number", "minimum": 0 },
         "createdAtUtc": { "$ref": "#/$defs/utcTimestamp" },
-        "endsAtUtc": { "anyOf": [{ "$ref": "#/$defs/utcTimestamp" }, { "type": "null" }] }
+        "endsAtUtc": { "anyOf": [{ "$ref": "#/$defs/utcTimestamp" }, { "type": "null" }] },
+        "shortId": { "$ref": "#/$defs/shortId" },
+        "alarmSound": { "$ref": "#/$defs/alarmSound" },
+        "alarmPending": { "type": "boolean" },
+        "snoozed": { "type": "boolean" }
+      }
+    },
+    "stopwatch": {
+      "type": "object",
+      "required": ["id", "name", "state", "elapsedSeconds", "createdAtUtc", "lapCount"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "state": { "enum": ["running", "paused", "stopped", "pending"] },
+        "elapsedSeconds": { "type": "number", "minimum": 0 },
+        "createdAtUtc": { "$ref": "#/$defs/utcTimestamp" },
+        "lapCount": { "type": "integer", "minimum": 0 },
+        "lastLap": { "$ref": "#/$defs/lap" },
+        "shortId": { "$ref": "#/$defs/shortId" }
+      }
+    },
+    "template": {
+      "type": "object",
+      "required": ["id", "name", "durationSeconds", "alarmSound", "shortId"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "alarmSound": { "$ref": "#/$defs/alarmSound" },
+        "shortId": { "$ref": "#/$defs/shortId" }
+      }
+    },
+    "shortId": { "type": "string", "pattern": "^[0-9a-f-]{1,36}$" },
+    "alarmSound": { "type": "string", "minLength": 1 },
+    "lap": {
+      "type": "object",
+      "required": ["number", "lapSeconds", "totalSeconds", "recordedAtUtc"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "lapSeconds": { "type": "number", "minimum": 0 },
+        "totalSeconds": { "type": "number", "minimum": 0 },
+        "recordedAtUtc": { "$ref": "#/$defs/utcTimestamp" }
       }
     },
     "utcTimestamp": {
@@ -56,7 +123,11 @@
       "required": ["code", "message"],
       "properties": {
         "code": {
-          "enum": ["host_unavailable", "request_unconfirmed", "invalid_arguments", "invalid_timer", "timer_not_found", "invalid_state"]
+          "enum": [
+            "host_unavailable", "request_unconfirmed", "invalid_arguments", "invalid_timer", "timer_not_found",
+            "stopwatch_not_found", "template_not_found", "invalid_state", "no_alarm", "timer_stopped", "ambiguous_id",
+            "wait_timeout", "wait_canceled"
+          ]
         },
         "message": { "type": "string" }
       }

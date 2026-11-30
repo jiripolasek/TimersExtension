@@ -61,4 +61,9 @@
       <Output TaskParameter="OutputAssembly" ItemName="FileWrites" />
     </Csc>
   </Target>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\JPSoftworks.TimersExtension.Cli\CliArguments.cs" Link="CliArguments.cs" />
+    <Compile Include="..\..\src\JPSoftworks.TimersExtension.Cli\TimerCliWait.cs" Link="TimerCliWait.cs" />
+  </ItemGroup>
 </Project>

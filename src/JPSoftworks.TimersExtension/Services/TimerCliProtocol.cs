@@ -17,12 +17,13 @@ namespace JPSoftworks.TimersExtension.Services;
 
 internal static class TimerCliProtocol
 {
-    public const string PipeName = @"LOCAL\JPSoftworks.CmdPal.Timers.Cli.v2";
+    public const string PipeName = @"LOCAL\JPSoftworks.CmdPal.Timers.Cli.v3";
     public const int MaxRequestBytes = 16 * 1024;
     public const int MaxResponseBytes = 4 * 1024 * 1024;
     public const int MaxInputLength = 512;
     public const int DefaultListLimit = 50;
     public const int MaxListLimit = 100;
+    public const int MaxWaitSeconds = 4_294_967;
     public const int SchemaVersion = 1;
 
     public static async Task<T> ReadAsync<T>(
@@ -60,15 +61,28 @@ internal static class TimerCliProtocol
         !string.IsNullOrWhiteSpace(value)
         && value.Length <= MaxInputLength
         && !value.Any(char.IsControl);
+
+    public static string? NormalizeIdPrefix(string? value)
+    {
+        if (value is not { Length: >= 1 and <= 36 })
+        {
+            return null;
+        }
+
+        var hex = value.Replace("-", string.Empty, StringComparison.Ordinal);
+        return hex is { Length: >= 1 and < 32 } && hex.All(Uri.IsHexDigit) ? hex : null;
+    }
 }
 
 internal sealed record TimerCliRequest(
     string Command, string? Query = null, long? Seconds = null, string? Name = null, Guid? Id = null,
-    bool All = false, int Offset = 0, int Limit = TimerCliProtocol.DefaultListLimit);
+    bool All = false, int Offset = 0, int Limit = TimerCliProtocol.DefaultListLimit, string? IdPrefix = null,
+    string? Sound = null);
 
 internal sealed record TimerCliResponse(
     bool Ok, TimerCliTimer? Timer = null, TimerCliTimer[]? Timers = null, int? NextOffset = null,
-    TimerCliError? Error = null)
+    TimerCliError? Error = null, TimerCliStopwatch? Stopwatch = null, TimerCliStopwatch[]? Stopwatches = null,
+    Guid? DismissedTimerId = null, TimerCliTemplate[]? Templates = null)
 {
     public int SchemaVersion { get; init; } = TimerCliProtocol.SchemaVersion;
 
@@ -77,7 +91,15 @@ internal sealed record TimerCliResponse(
 
 internal sealed record TimerCliTimer(
     Guid Id, string Name, string State, double DurationSeconds, double RemainingSeconds, DateTimeOffset CreatedAtUtc,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? EndsAtUtc);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTimeOffset? EndsAtUtc,
+    string? ShortId = null, string? AlarmSound = null, bool AlarmPending = false, bool Snoozed = false);
+
+internal sealed record TimerCliStopwatch(
+    Guid Id, string Name, string State, double ElapsedSeconds, DateTimeOffset CreatedAtUtc, int LapCount,
+    TimerCliLap? LastLap, string? ShortId = null);
+
+internal sealed record TimerCliLap(int Number, double LapSeconds, double TotalSeconds, DateTimeOffset RecordedAtUtc);
+internal sealed record TimerCliTemplate(Guid Id, string Name, double DurationSeconds, string AlarmSound, string ShortId);
 
 internal sealed record TimerCliError(string Code, string Message)
 {
@@ -85,8 +107,11 @@ internal sealed record TimerCliError(string Code, string Message)
     public int ExitCode => this.Code switch
     {
         "invalid_arguments" or "invalid_timer" => 2,
-        "timer_not_found" => 3,
-        "invalid_state" => 4,
+        "timer_not_found" or "stopwatch_not_found" or "template_not_found" => 3,
+        "invalid_state" or "no_alarm" or "timer_stopped" => 4,
+        "ambiguous_id" => 5,
+        "wait_timeout" => 6,
+        "wait_canceled" => 130,
         _ => 1
     };
 }

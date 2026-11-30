@@ -11,6 +11,7 @@ namespace JPSoftworks.TimersExtension.Tests;
 
 internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
 {
+    private readonly TaskCompletionSource _created = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TimerCallback? _callback;
     private object? _state;
     private volatile bool _disposed;
@@ -23,8 +24,11 @@ internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
         this._callback = callback;
         this._state = state;
         this.Change(dueTime, period);
+        this._created.SetResult();
         return this;
     }
+
+    public Task TimerCreated => this._created.Task;
 
     public bool Change(TimeSpan dueTime, TimeSpan period)
     {

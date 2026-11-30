@@ -218,14 +218,16 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
-    internal TimerInstance[] GetTimerPage(bool all, int offset, int count)
+    internal (TimerInstance[] Page, Guid[] Ids) GetTimerPage(
+        bool all, int offset, int count, Func<TimerInstance, bool> hasPendingAlarm)
     {
         lock (this._gate)
         {
-            return this._timers.Values
-                .Where(timer => all || timer.State is TimerState.Running or TimerState.Paused)
+            var page = this._timers.Values
+                .Where(timer => all || timer.State is TimerState.Running or TimerState.Paused || hasPendingAlarm(timer))
                 .OrderByDescending(static timer => timer.CreatedAt).ThenBy(static timer => timer.Id)
                 .Skip(offset).Take(count).Select(static timer => timer.CreatePersistenceSnapshot()).ToArray();
+            return (page, this._timers.Keys.ToArray());
         }
     }
 
@@ -431,14 +433,22 @@ public sealed partial class TimerScheduler : IDisposable
     internal static bool CanExtend(TimerState state) =>
         state is TimerState.Running or TimerState.Paused or TimerState.Finished;
 
-    internal bool TryExtend(Guid timerId, TimeSpan extra)
+    internal bool TryExtend(Guid timerId, TimeSpan extra) => this.TryExtend(timerId, extra, snapshot: false).Changed;
+
+    internal (TimerInstance? Timer, bool Changed) TryExtend(Guid timerId, TimeSpan extra, bool snapshot)
     {
         this.EnsureInitialized();
+        TimerInstance result;
         lock (this._gate)
         {
-            if (extra <= TimeSpan.Zero || !this._timers.TryGetValue(timerId, out var timer) || !CanExtend(timer.State))
+            if (!this._timers.TryGetValue(timerId, out var timer))
             {
-                return false;
+                return (null, false);
+            }
+
+            if (extra <= TimeSpan.Zero || !CanExtend(timer.State))
+            {
+                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -451,12 +461,12 @@ public sealed partial class TimerScheduler : IDisposable
                 duration = (current > elapsed ? current : elapsed) + extra;
                 if (!TimerInstance.IsValidDuration(duration - elapsed, now))
                 {
-                    return false;
+                    return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
                 }
             }
             catch (OverflowException)
             {
-                return false;
+                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
             }
 
             if (expired)
@@ -472,11 +482,12 @@ public sealed partial class TimerScheduler : IDisposable
 
             this.PersistTimers();
             this._notifications.Enqueue(expired ? timer.NotifyStateChanged : timer.NotifyCountdownDurationChanged);
+            result = snapshot ? timer.CreatePersistenceSnapshot() : timer;
         }
 
         this._notifications.Drain();
         NotificationQueue.Raise(this.TimersChanged, this);
-        return true;
+        return (result, true);
     }
 
     private TimerInstance? RestartCountdown(
