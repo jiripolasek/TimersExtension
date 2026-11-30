@@ -7,7 +7,7 @@
 
 </div>
 
-Run named countdowns and stopwatches side by side in [PowerToys Command Palette](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/overview) and its Dock. Start a four-minute tea timer while your focus timer runs, and pause either one independently.
+Run named countdowns and stopwatches side by side in [PowerToys Command Palette](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/overview) and its Dock. Start a four-minute timer for eggs while your focus timer runs, and pause either one independently.
 
 <p align="center">
   <a href="art/screenshots/timers-and-dock.png">
@@ -42,7 +42,7 @@ To start a named stopwatch from Home, type `stopwatch Rehearsal` or `start stopw
 
 | Type at 3:05 PM | Result preview |
 | --- | --- |
-| `Tea 4m` | Start timer · Ends at 3:09 PM if started at 3:05 PM |
+| `Eggs 4m` | Start timer · Ends at 3:09 PM if started at 3:05 PM |
 | `Focus 1h 30m` | Start timer · Ends at 4:35 PM if started at 3:05 PM |
 | `until 15:30` | Start timer until 3:30 PM · 25m if started at 3:05 PM |
 
@@ -87,6 +87,18 @@ To time a rehearsal, open **Stopwatches**, type `Rehearsal`, and choose **Start 
 </p>
 
 </details>
+
+## Using the command line
+
+The Timers package includes `cmdpal-timers`. Use it from a terminal or script while Command Palette and the Timers extension are enabled.
+
+```powershell
+cmdpal-timers start "Eggs 4m"
+cmdpal-timers list
+cmdpal-timers --json start --seconds 240 --name "Eggs"
+```
+
+See the [CLI reference and JSON contract](docs/cli.md) for the full command list, output fields, and exit codes.
 
 ## Using the Dock
 

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Timers CLI JSON response, version 1",
+  "type": "object",
+  "required": ["schemaVersion", "ok"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "ok": { "type": "boolean" },
+    "timer": { "$ref": "#/$defs/timer" },
+    "timers": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/timer" }
+    },
+    "nextOffset": { "type": "integer", "minimum": 1 },
+    "error": { "$ref": "#/$defs/error" }
+  },
+  "oneOf": [
+    {
+      "properties": { "ok": { "const": true } },
+      "required": ["timer"],
+      "not": { "anyOf": [{ "required": ["timers"] }, { "required": ["nextOffset"] }, { "required": ["error"] }] }
+    },
+    {
+      "properties": { "ok": { "const": true } },
+      "required": ["timers"],
+      "not": { "anyOf": [{ "required": ["timer"] }, { "required": ["error"] }] }
+    },
+    {
+      "properties": { "ok": { "const": false } },
+      "required": ["error"],
+      "not": { "anyOf": [{ "required": ["timer"] }, { "required": ["timers"] }, { "required": ["nextOffset"] }] }
+    }
+  ],
+  "$defs": {
+    "timer": {
+      "type": "object",
+      "required": ["id", "name", "state", "durationSeconds", "remainingSeconds", "createdAtUtc", "endsAtUtc"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string" },
+        "state": { "enum": ["running", "paused", "stopped", "finished", "pending"] },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "remainingSeconds": { "type": "number", "minimum": 0 },
+        "createdAtUtc": { "$ref": "#/$defs/utcTimestamp" },
+        "endsAtUtc": { "anyOf": [{ "$ref": "#/$defs/utcTimestamp" }, { "type": "null" }] }
+      }
+    },
+    "utcTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(Z|\\+00:00)$"
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["host_unavailable", "request_unconfirmed", "invalid_arguments", "invalid_timer", "timer_not_found", "invalid_state"]
+        },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

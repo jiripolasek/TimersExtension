@@ -4,6 +4,10 @@
     <Platform Name="x64" />
   </Configurations>
   <Folder Name="/Apps/">
+    <Project Path="src/JPSoftworks.TimersExtension.Cli/JPSoftworks.TimersExtension.Cli.csproj">
+      <Platform Solution="*|ARM64" Project="ARM64" />
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
     <Project Path="src/JPSoftworks.TimersExtension/JPSoftworks.TimersExtension.csproj" Id="3ef1b4f9-8bf9-a0c2-0dd1-9fc581a16df3">
       <Platform Solution="*|ARM64" Project="ARM64" />
       <Platform Solution="*|x64" Project="x64" />

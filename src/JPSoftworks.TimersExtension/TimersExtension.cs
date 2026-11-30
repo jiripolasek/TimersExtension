@@ -30,6 +30,8 @@ public sealed partial class TimersExtension : IExtension, IDisposable
                 : Strings.Storage_ReadOnlyMessage;
             NotificationQueue.InvokeSafely(() => AlarmService.ShowNotice(Strings.Storage_ReadOnlyTitle, message));
         }
+
+        TimerServices.StartCli();
     }
 
     internal TimersExtension(ManualResetEvent extensionDisposedEvent, TimersExtensionCommandsProvider provider)

@@ -20,6 +20,15 @@ internal static class TimerServices
     private static StopwatchScheduler? _stopwatchScheduler;
     private static AlarmService? _alarmService;
     private static TimerAlarmSubscription? _timerAlarms;
+    private static TimerCliServer? _cliServer;
+
+    public static void StartCli()
+    {
+        lock (Gate)
+        {
+            _cliServer ??= new TimerCliServer(Scheduler);
+        }
+    }
 
     public static SettingsManager Settings
     {
@@ -110,6 +119,7 @@ internal static class TimerServices
 
     public static void Dispose()
     {
+        TimerCliServer? cliServer;
         AlarmService? alarmService;
         StopwatchScheduler? stopwatchScheduler;
         TimerScheduler? scheduler;
@@ -123,6 +133,7 @@ internal static class TimerServices
                 return;
             }
 
+            cliServer = _cliServer;
             alarmService = _alarmService;
             stopwatchScheduler = _stopwatchScheduler;
             scheduler = _scheduler;
@@ -132,6 +143,7 @@ internal static class TimerServices
             _settings.AlarmPreviewRequested -= Settings_AlarmPreviewRequested;
             _timerAlarms?.Dispose();
             _timerAlarms = null;
+            _cliServer = null;
             _alarmService = null;
             _stopwatchScheduler = null;
             _scheduler = null;
@@ -143,7 +155,7 @@ internal static class TimerServices
         List<Exception>? errors = null;
         foreach (var service in new IDisposable?[]
                  {
-                     alarmService, stopwatchScheduler, scheduler, stopwatchStorage, storage
+                     cliServer, alarmService, stopwatchScheduler, scheduler, stopwatchStorage, storage
                  })
         {
             try
