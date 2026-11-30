@@ -177,8 +177,8 @@ internal sealed partial class TimerCliServer : IDisposable
         return this._alarms.TryDismissTimerAlarm(timerId) is { } alarm
             ? new TimerCliResponse(true, DismissedTimerId: alarm.TimerId)
             : TimerCliResponse.Failure("no_alarm", timerId is null
-                ? "No timer is ringing."
-                : "That timer has no active alarm.");
+                ? "No timer has a pending alarm."
+                : "That timer has no pending alarm.");
     }
 
     private static TimerCliResponse StartTimer(TimerScheduler scheduler, TimerCliRequest request)

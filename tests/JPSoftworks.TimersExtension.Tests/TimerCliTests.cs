@@ -316,22 +316,50 @@ public sealed class TimerCliTests : IDisposable
             CliArguments.Parse(["timer", "wait", "a123", "--timeout", "5"]));
         Assert.Equal(new TimerCliRequest("stopwatch list"), CliArguments.Parse(["stopwatch", "list"]));
         Assert.Null(CliArguments.Parse(["timer", "stopwatch", "list"]));
-        Assert.True(CliArguments.IsHelp(["timer", "--help"]));
-        Assert.True(CliArguments.IsHelp(["timer", "list", "--help"]));
+    }
+
+    [Theory]
+    [InlineData("timer", "dismiss", "Record a lap")]
+    [InlineData("stopwatch", "lap", "Dismiss an alarm")]
+    [InlineData("template", "saved timer template", "Dismiss an alarm")]
+    public void BareGroupAndGroupHelpShowOnlyTheirCommands(string group, string expected, string unrelated)
+    {
+        var help = CliArguments.GetHelp([group]);
+        Assert.Equal(help, CliArguments.GetHelp([group, "--help"]));
+        Assert.Contains($"cmdpal-timers [--json] {group} <command>", help);
+        Assert.Contains(expected, help);
+        Assert.DoesNotContain(unrelated, help);
+    }
+
+    [Fact]
+    public void VerbHelpShowsTheMatchingSyntaxAndKeepsTimerAliases()
+    {
+        var start = CliArguments.GetHelp(["timer", "start", "--help"]);
+        Assert.Contains("timer start [--] \"<timer query>\"", start);
+        Assert.Contains("timer start --seconds <seconds>", start);
+        Assert.Contains("Eggs 7m", start);
+        Assert.Equal(start, CliArguments.GetHelp(["start", "-h"]));
+        Assert.Contains("timer status <timer-id>", CliArguments.GetHelp(["timer", "status", "--help"]));
+        Assert.Contains("timer dismiss [<timer-id>]", CliArguments.GetHelp(["timer", "dismiss", "--help"]));
+        Assert.Contains("stopwatch lap <stopwatch-id>", CliArguments.GetHelp(["stopwatch", "lap", "--help"]));
+        Assert.Contains("template start <template-id>", CliArguments.GetHelp(["template", "start", "--help"]));
+        Assert.Null(CliArguments.GetHelp(["timer", "dismiss"]));
+        Assert.Null(CliArguments.GetHelp(["timer", "lap", "--help"]));
     }
 
     [Fact]
     public async Task DismissTargetsOneAlarmAndKeepsTimersInHistory()
     {
+        var now = DateTimeOffset.UtcNow;
         var first = new TimerInstance
         {
             Id = Guid.Parse("a0000000-0000-4000-8000-000000000001"), Name = "Eggs",
-            State = TimerState.Finished, Duration = TimeSpan.FromMinutes(7), PausedAt = DateTimeOffset.UtcNow
+            State = TimerState.Finished, Duration = TimeSpan.FromMinutes(7), PausedAt = now
         };
         var second = new TimerInstance
         {
             Id = Guid.Parse("b0000000-0000-4000-8000-000000000002"), Name = "Break",
-            State = TimerState.Finished, Duration = TimeSpan.FromMinutes(5), PausedAt = DateTimeOffset.UtcNow
+            State = TimerState.Finished, Duration = TimeSpan.FromMinutes(5), PausedAt = now.AddMinutes(-1)
         };
         using (var seed = new TimerStorage(this._directory))
         {
@@ -355,12 +383,11 @@ public sealed class TimerCliTests : IDisposable
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(status, this._json.TimerCliResponse));
         Assert.True(json.RootElement.GetProperty("timer").GetProperty("alarmPending").GetBoolean());
 
-        Assert.Equal(first.Id, (await this.SendAsync(new("dismiss", IdPrefix: "a"))).DismissedTimerId);
-        Assert.Equal(silent.AlarmId, Assert.Single(this._removedAlarms));
-        Assert.Equal(ringing.AlarmId, this._alarms.GetRingingAlarm()?.AlarmId);
-        Assert.Equal(second.Id, Assert.Single((await this.SendAsync(new("list"))).Timers!).Id);
         Assert.Equal(second.Id, (await this.SendAsync(new("dismiss"))).DismissedTimerId);
-        Assert.Equal(new[] { silent.AlarmId, ringing.AlarmId }, this._removedAlarms);
+        Assert.Equal(ringing.AlarmId, Assert.Single(this._removedAlarms));
+        Assert.Equal(first.Id, Assert.Single((await this.SendAsync(new("list"))).Timers!).Id);
+        Assert.Equal(first.Id, (await this.SendAsync(new("dismiss", IdPrefix: "a"))).DismissedTimerId);
+        Assert.Equal(new[] { ringing.AlarmId, silent.AlarmId }, this._removedAlarms);
         Assert.Empty((await this.SendAsync(new("list"))).Timers!);
         Assert.All((await this.SendAsync(new("list", All: true))).Timers!, entry => Assert.False(entry.AlarmPending));
         Assert.Equal("no_alarm", (await this.SendAsync(new("dismiss"))).Error?.Code);
@@ -402,6 +429,40 @@ public sealed class TimerCliTests : IDisposable
         Assert.True(paused.Snoozed);
         Assert.True(Assert.Single((await this.SendAsync(new("list"))).Timers!).Snoozed);
         Assert.False((await this.SendAsync(new("restart", Id: timer.Id))).Timer!.Snoozed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DismissFallsBackToTheMostRecentFinishedSnoozeWithoutPlayback(bool isSilent)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var older = new TimerInstance
+        {
+            Name = "Break", State = TimerState.Finished, Duration = TimeSpan.FromMinutes(5), PausedAt = now.AddMinutes(-1)
+        };
+        var snoozed = new TimerInstance
+        {
+            Name = "Eggs", State = TimerState.Finished, Duration = TimeSpan.FromMinutes(7), PausedAt = now,
+            SnoozeDuration = AlarmService.SnoozeDuration
+        };
+        using (var seed = new TimerStorage(this._directory))
+        {
+            seed.SaveTimers([older, snoozed]);
+        }
+
+        this._timers.Initialize();
+        this._alarms.ShowAlarm(AlarmRequest.FromTimer(older, isSilent: true));
+        var latestAlarm = AlarmRequest.FromTimer(snoozed, volume: 0, isSilent: isSilent);
+        this._alarms.ShowAlarm(latestAlarm);
+        this._alarms.StopAlarm();
+        Assert.False(this._alarms.TryDismissRingingAlarm());
+
+        var active = (await this.SendAsync(new("list"))).Timers!;
+        Assert.True(Assert.Single(active, item => item.Id == snoozed.Id).AlarmPending);
+        Assert.Equal(snoozed.Id, (await this.SendAsync(new("dismiss"))).DismissedTimerId);
+        Assert.Equal(latestAlarm.AlarmId, Assert.Single(this._removedAlarms));
+        Assert.Equal(older.Id, Assert.Single((await this.SendAsync(new("list"))).Timers!).Id);
     }
 
     private async Task<TimerCliResponse> SendAsync(TimerCliRequest request, string? pipeName = null)

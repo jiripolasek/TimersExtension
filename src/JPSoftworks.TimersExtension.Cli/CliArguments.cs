@@ -5,6 +5,7 @@
 // ------------------------------------------------------------
 
 using System.Globalization;
+using System.Linq;
 using JPSoftworks.TimersExtension.Services;
 
 namespace JPSoftworks.TimersExtension.Cli;
@@ -13,46 +14,129 @@ internal static class CliArguments
 {
     public const string Usage = """
         Manage countdowns and stopwatches in Timers for Command Palette.
+        Also available as jpsw-timers.
 
-        Usage:
-          cmdpal-timers [--json] timer start [--] "<timer query>" [--sound <sound-id>]
-          cmdpal-timers [--json] timer start --seconds <seconds> [--name "<name>"] [--sound <sound-id>]
-          cmdpal-timers [--json] timer list [--all] [--limit <1-100>] [--offset <count>]
-          cmdpal-timers [--json] timer status|pause|resume|stop|restart <id>
-          cmdpal-timers [--json] timer wait <id> [--timeout <seconds>]
-          cmdpal-timers [--json] timer extend <id> <duration>
-          cmdpal-timers [--json] timer dismiss [<timer-id>]
-          cmdpal-timers [--json] template list [--limit <1-100>] [--offset <count>]
-          cmdpal-timers [--json] template start <id>
-          cmdpal-timers [--json] stopwatch start [--name "<name>"]
-          cmdpal-timers [--json] stopwatch list [--all] [--limit <1-100>] [--offset <count>]
-          cmdpal-timers [--json] stopwatch status|pause|resume|stop|lap <id>
-          cmdpal-timers --help
+        Usage
+          cmdpal-timers [--json] <group> <command> [<args>]
 
+        Command groups
+          timer       Manage countdowns and alarms.
+          stopwatch   Manage stopwatches and laps.
+          template    List and start saved timer templates.
+
+        Run a group by itself for its command list, or add --help to a command.
         Timer commands also work without the timer prefix.
-        Timer list includes running and paused timers (including snoozes) and pending alarms.
-        Stopwatch list includes running and paused stopwatches. Use --all to include history.
-        Lists show at least four ID characters. Use a full ID or an unambiguous prefix.
-        Dismiss without an ID clears the current alarm with sound enabled.
-        Use --sound silent for notifications without audio.
 
-        Examples:
-          cmdpal-timers timer start "Eggs 7m" --sound silent
-          cmdpal-timers timer start "until 15:30"
-          cmdpal-timers --json timer start --seconds 420 --name "Eggs"
-          cmdpal-timers --json timer list --all
-          cmdpal-timers stopwatch start --name "Egg prep"
+        Examples
+          cmdpal-timers timer
+          cmdpal-timers timer start --help
+          cmdpal-timers timer start "Eggs 7m"
 
-        Project homepage
+        Learn more
           https://timers.jiripolasek.com/
         """;
 
-    public static bool IsHelp(string[] args) => args is ["--help" or "-h" or "help"]
-        or ["timer" or "stopwatch" or "template", "--help" or "-h"]
-        or ["template", "start" or "list", "--help" or "-h"]
-        or ["stopwatch", "start" or "list" or "status" or "pause" or "resume" or "stop" or "lap", "--help" or "-h"]
-        || args is [var command, "--help" or "-h"] && IsTimerCommand(command)
-        || args is ["timer", var timerCommand, "--help" or "-h"] && IsTimerCommand(timerCommand);
+    private const string PagingArguments = "[--limit <count>] [--offset <count>]";
+    private const string PagingDetails = "The limit defaults to 50 (range 1 to 100). The offset defaults to 0.";
+
+    private static readonly CommandHelp[] TimerCommands =
+    [
+        new("start", "[--] \"<timer query>\" [--sound <sound-id>]\n--seconds <seconds> [--name \"<name>\"] [--sound <sound-id>]",
+            "Start a countdown.",
+            """
+            Enter a query like "Eggs 7m" or "until 15:30", or use --seconds with a positive whole number.
+            Put -- before a query that begins with a hyphen. Use --sound silent for an alarm without audio.
+            """),
+        new("list", "[--all] " + PagingArguments, "List running and paused timers and pending alarms.",
+            "Use --all to include timer history. " + PagingDetails),
+        new("status", "<timer-id>", "Show a timer's state and remaining time."),
+        new("pause", "<timer-id>", "Pause a running timer."),
+        new("resume", "<timer-id>", "Resume a paused timer."),
+        new("stop", "<timer-id>", "Stop a running or paused timer and keep it in history."),
+        new("restart", "<timer-id>", "Restart a timer from its original duration."),
+        new("wait", "<timer-id> [--timeout <seconds>]", "Wait for a timer to finish.",
+            "Use --timeout to limit the wait, including time to connect. Ctrl+C cancels the wait and leaves the timer alone."),
+        new("extend", "<timer-id> <duration>", "Add time to a timer.",
+            "Use a duration like 1m. A paused timer stays paused, and a finished timer runs for the added time."),
+        new("dismiss", "[<timer-id>]", "Dismiss an alarm.",
+            "Use a full ID or a unique prefix. Omit it to dismiss the current audio alarm, or the most recent pending alarm.")
+    ];
+
+    private static readonly CommandHelp[] StopwatchCommands =
+    [
+        new("start", "[--name \"<name>\"]", "Start a stopwatch."),
+        new("list", "[--all] " + PagingArguments, "List running and paused stopwatches.",
+            "Use --all to include stopwatch history. " + PagingDetails),
+        new("status", "<stopwatch-id>", "Show a stopwatch's state, elapsed time, and latest lap."),
+        new("pause", "<stopwatch-id>", "Pause a running stopwatch."),
+        new("resume", "<stopwatch-id>", "Start a pending stopwatch or resume a paused one."),
+        new("stop", "<stopwatch-id>", "Stop a stopwatch and keep its elapsed time and laps."),
+        new("lap", "<stopwatch-id>", "Record a lap on a running stopwatch.")
+    ];
+
+    private static readonly CommandHelp[] TemplateCommands =
+    [
+        new("list", PagingArguments, "List saved timer templates and their alarm sounds.", PagingDetails),
+        new("start", "<template-id>", "Start a countdown from a saved timer template.")
+    ];
+
+    public static string? GetHelp(string[] args) => args switch
+    {
+        ["--help" or "-h" or "help"] => Usage,
+        [var group] => GetGroupHelp(group),
+        [var name, "--help" or "-h"] => GetGroupHelp(name) ?? GetCommandHelp("timer", name),
+        [var group, var name, "--help" or "-h"] => GetCommandHelp(group, name),
+        _ => null
+    };
+
+    private static (string Title, CommandHelp[] Commands)? GetHelpGroup(string group) => group switch
+    {
+        "timer" => ("Manage countdowns and alarms.", TimerCommands),
+        "stopwatch" => ("Manage stopwatches and laps.", StopwatchCommands),
+        "template" => ("Use saved timer templates.", TemplateCommands),
+        _ => null
+    };
+
+    private static string? GetGroupHelp(string group)
+    {
+        if (GetHelpGroup(group) is not { } info)
+        {
+            return null;
+        }
+
+        var commands = string.Join(Environment.NewLine,
+            info.Commands.Select(static command => $"  {command.Name,-10} {command.Summary}"));
+        return $"""
+            {info.Title}
+
+            Usage
+              cmdpal-timers [--json] {group} <command> [<args>]
+
+            Commands
+            {commands}
+
+            Use a full ID or a unique prefix from {group} list.
+            Run cmdpal-timers {group} <command> --help for details.
+            """;
+    }
+
+    private static string? GetCommandHelp(string group, string name)
+    {
+        if (GetHelpGroup(group)?.Commands.FirstOrDefault(command => command.Name == name) is not { } commandHelp)
+        {
+            return null;
+        }
+
+        var lines = commandHelp.Arguments.Split('\n')
+            .Select(arguments => $"  cmdpal-timers [--json] {group} {name} {arguments}");
+        var text = $"""
+            {commandHelp.Summary}
+
+            Usage
+            {string.Join(Environment.NewLine, lines)}
+            """;
+        return commandHelp.Details is { } details ? text + Environment.NewLine + Environment.NewLine + details : text;
+    }
 
     private static bool IsTimerCommand(string command) =>
         command is "start" or "list" or "status" or "pause" or "resume" or "stop" or "restart" or "wait" or "extend"
@@ -157,4 +241,6 @@ internal static class CliArguments
         return new TimerCliRequest(command, All: all, Offset: offset ?? 0,
             Limit: limit ?? TimerCliProtocol.DefaultListLimit);
     }
+
+    private sealed record CommandHelp(string Name, string Arguments, string Summary, string? Details = null);
 }

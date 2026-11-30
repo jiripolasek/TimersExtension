@@ -1,12 +1,22 @@
 # Timers command line
 
-Install Timers for Command Palette and enable both Command Palette and the Timers extension. Run `cmdpal-timers` from a terminal in the same Windows session and at the same elevation level as the extension. The MSIX registers the command as an app execution alias. If Windows cannot find it, check **Manage app execution aliases** in Settings.
+Install Timers for Command Palette and enable both Command Palette and the Timers extension. Run `cmdpal-timers` or `jpsw-timers` from a terminal in the same Windows session and at the same elevation level as the extension. Both names run the same CLI. If Windows cannot find either command, check **Manage app execution aliases** in Settings.
 
 The CLI uses the same countdowns, alarms, and saved data as the Timers page. When the host is closed, the CLI tries to start Command Palette in the background. This can take several seconds. The host must remain available for live countdowns and alarms.
 
 ## Commands
 
 Use `timer` for countdowns and `stopwatch` for stopwatches. Existing countdown commands such as `cmdpal-timers list` still work without the `timer` prefix.
+
+Run `cmdpal-timers` or `cmdpal-timers --help` to see the command groups. Run a group by itself to see its commands, then add `--help` or `-h` to a command for its arguments and options.
+
+```powershell
+cmdpal-timers timer
+cmdpal-timers timer start --help
+cmdpal-timers timer start "Eggs 7m"
+cmdpal-timers stopwatch lap --help
+cmdpal-timers template
+```
 
 | Command | Behavior |
 | --- | --- |
@@ -20,14 +30,16 @@ Use `timer` for countdowns and `stopwatch` for stopwatches. Existing countdown c
 | `timer restart <timer-id>` | Start an existing countdown again from its original duration. It keeps the same timer ID. |
 | `timer wait <timer-id> [--timeout <seconds>]` | Wait for the timer to finish. A stopped timer returns an error. The optional timeout uses whole seconds and includes any time to connect to Command Palette. Ctrl+C cancels the wait and leaves the timer alone. |
 | `timer extend <timer-id> <duration>` | Add time using the same behavior as **Add time** in Timers. A paused timer stays paused, and an already finished timer runs for the added duration. |
-| `timer dismiss [<timer-id>]` | Dismiss the current alarm with sound enabled, including during the pause before a reminder. With an ID, dismiss that timer's active notification, including a silent alarm. The timer stays in history. |
+| `timer dismiss [<timer-id>]` | Without an ID, dismiss the current audio alarm, including during the pause before a reminder. If there is no current audio alarm, dismiss the most recent pending alarm, including silent alarms. With an ID, dismiss that timer's pending alarm. The timer stays in history. |
 | `template list [--limit <count>] [--offset <count>]` | List saved templates and their alarm sounds. Paging uses the same limits as `timer list`. |
 | `template start <template-id>` | Start a new timer using a saved template's name, duration, and alarm choice. |
 | `stopwatch start [--name "<name>"]` | Start a stopwatch. |
 | `stopwatch list [--all] [--limit <count>] [--offset <count>]` | List running and paused stopwatches. Use the same history and paging options as `timer list`. |
-| `stopwatch status\|pause\|resume\|stop <stopwatch-id>` | Inspect or control a stopwatch. Stopping keeps its elapsed time and laps. |
+| `stopwatch status <stopwatch-id>` | Show a stopwatch's state, elapsed time, and latest lap. |
+| `stopwatch pause <stopwatch-id>` | Pause a running stopwatch. |
+| `stopwatch resume <stopwatch-id>` | Start a pending stopwatch or resume a paused one. |
+| `stopwatch stop <stopwatch-id>` | Stop a stopwatch and keep its elapsed time and laps. |
 | `stopwatch lap <stopwatch-id>` | Record a lap on a running stopwatch. |
-| `--help` | Show text help. Running the CLI without arguments also shows help. |
 
 Human-readable lists show the shortest unique ID prefix for each row, with a minimum of four hexadecimal characters. Prefix lookup includes history and other pages of the requested item type. Prefixes are case-insensitive and hyphens are optional. Adding an item can make a previously unique prefix ambiguous. Use the full `id` from JSON in scripts.
 
@@ -78,7 +90,7 @@ Timer, stopwatch, and template list rows also include `shortId`, the prefix disp
 
 Stopwatch commands return a `stopwatch` snapshot, or a `stopwatches` array for `stopwatch list`. A snapshot includes the full `id`, `name`, `state`, `elapsedSeconds`, `createdAtUtc`, and `lapCount`. When there is a lap, `lastLap` includes its `number`, `lapSeconds`, `totalSeconds`, and `recordedAtUtc`. A backward system clock adjustment can yield negative elapsed or lap times, which the CLI reports as zero.
 
-A successful `timer dismiss` returns the full timer ID in `dismissedTimerId`. With an explicit ID, it targets a notification tracked by the running extension. Without an ID, it targets the current alarm with sound enabled.
+A successful `timer dismiss` returns the full timer ID in `dismissedTimerId`.
 
 On failure, the response contains `error.code` and `error.message`. Branch on the exit code or the error code. The message is for display.
 
@@ -91,7 +103,7 @@ On failure, the response contains `error.code` and `error.message`. Branch on th
 | 2 | `invalid_timer` | The host could not interpret the timer query or the duration was out of range. |
 | 3 | `timer_not_found`, `stopwatch_not_found`, `template_not_found` | No item of the requested type matches the ID or prefix. |
 | 4 | `invalid_state` | The item's current state does not permit the requested operation. |
-| 4 | `no_alarm` | There is no current alarm with sound enabled or no active notification for the specified timer. |
+| 4 | `no_alarm` | There is no pending alarm, or the specified timer has none. |
 | 4 | `timer_stopped` | The timer was stopped while waiting or had already been stopped. |
 | 5 | `ambiguous_id` | More than one item matches the prefix. Supply more characters. |
 | 6 | `wait_timeout` | The wait reached its timeout. |

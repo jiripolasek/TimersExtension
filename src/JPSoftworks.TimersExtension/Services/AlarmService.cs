@@ -446,16 +446,18 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         }
     }
 
-    internal bool TryDismissRingingAlarm() => this.TryDismissTimerAlarm() is not null;
+    internal bool TryDismissRingingAlarm() => this.TryDismissTimerAlarm(null, ringingOnly: true) is not null;
 
-    internal AlarmRequest? TryDismissTimerAlarm(Guid? timerId = null)
+    internal AlarmRequest? TryDismissTimerAlarm(Guid? timerId, bool ringingOnly = false)
     {
         AlarmRequest? alarm;
         lock (this._gate)
         {
             alarm = timerId is { } target
                 ? this._requests.Values.Where(request => request.TimerId == target).MaxBy(request => request.FinishedAt)
-                : this.GetRingingAlarm();
+                : this.GetRingingAlarm() ?? (ringingOnly
+                    ? null
+                    : this._requests.Values.MaxBy(static request => request.FinishedAt));
             if (alarm is null)
             {
                 return null;

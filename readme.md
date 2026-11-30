@@ -90,7 +90,7 @@ To time a rehearsal, open **Stopwatches**, type `Rehearsal`, and choose **Start 
 
 ## Using the command line
 
-The Timers package includes `cmdpal-timers`. Use it from a terminal or script while Command Palette and the Timers extension are enabled.
+The Timers package includes `cmdpal-timers`, also available as `jpsw-timers`. Use either name from a terminal or script while Command Palette and the Timers extension are enabled.
 
 ```powershell
 cmdpal-timers timer start "Eggs 7m"

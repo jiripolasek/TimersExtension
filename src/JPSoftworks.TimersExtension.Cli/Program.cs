@@ -16,9 +16,10 @@ using JPSoftworks.TimersExtension.Services;
 Console.OutputEncoding = new UTF8Encoding(false);
 var jsonOutput = args is ["--json", ..] || args is [.., "--json"] and not [.., "--name", "--json"];
 var arguments = args is ["--json", ..] ? args[1..] : jsonOutput ? args[..^1] : args;
-if ((!jsonOutput && arguments.Length == 0) || CliArguments.IsHelp(arguments))
+var help = args.Length == 0 ? CliArguments.Usage : CliArguments.GetHelp(arguments);
+if (help is not null)
 {
-    Console.WriteLine(CliArguments.Usage);
+    Console.WriteLine(help);
     return 0;
 }
 
