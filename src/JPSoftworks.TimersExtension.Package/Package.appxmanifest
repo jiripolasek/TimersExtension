@@ -44,6 +44,13 @@
         <uap:SplashScreen Image="Assets\SplashScreen.png" />
       </uap:VisualElements>
       <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias"
+          Executable="JPSoftworks.TimersExtension.Cli\cmdpal-timers.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="cmdpal-timers.exe" />
+            <desktop:ExecutionAlias Alias="jpsw-timers.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer Executable="JPSoftworks.TimersExtension\JPSoftworks.TimersExtension.exe" Arguments="-RegisterProcessAsComServer" DisplayName="ms-resource:ProviderDisplayName">

@@ -210,10 +210,35 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
+    internal TimerInstance? GetTimerSnapshot(Guid timerId)
+    {
+        lock (this._gate)
+        {
+            return this._timers.GetValueOrDefault(timerId)?.CreatePersistenceSnapshot();
+        }
+    }
+
+    internal (TimerInstance[] Page, Guid[] Ids) GetTimerPage(
+        bool all, int offset, int count, Func<TimerInstance, bool> hasPendingAlarm)
+    {
+        lock (this._gate)
+        {
+            var page = this._timers.Values
+                .Where(timer => all || timer.State is TimerState.Running or TimerState.Paused || hasPendingAlarm(timer))
+                .OrderByDescending(static timer => timer.CreatedAt).ThenBy(static timer => timer.Id)
+                .Skip(offset).Take(count).Select(static timer => timer.CreatePersistenceSnapshot()).ToArray();
+            return (page, this._timers.Keys.ToArray());
+        }
+    }
+
     public TimerInstance StartTimer(TimerDefinition definition, bool saveAsTemplate = false) =>
         this.StartTimer(definition, saveAsTemplate, null);
 
-    private TimerInstance StartTimer(TimerDefinition definition, bool saveAsTemplate, TimeSpan? snoozeDuration)
+    internal TimerInstance StartTimerSnapshot(TimerDefinition definition) =>
+        this.StartTimer(definition, false, null, snapshot: true);
+
+    private TimerInstance StartTimer(
+        TimerDefinition definition, bool saveAsTemplate, TimeSpan? snoozeDuration, bool snapshot = false)
     {
         this.EnsureInitialized();
         var now = DateTimeOffset.UtcNow;
@@ -236,6 +261,7 @@ public sealed partial class TimerScheduler : IDisposable
             IsTemplate = definition.IsTemplate || saveAsTemplate
         };
 
+        TimerInstance result;
         lock (this._gate)
         {
             this._timers[instance.Id] = instance;
@@ -249,6 +275,7 @@ public sealed partial class TimerScheduler : IDisposable
 
             this.Schedule(instance);
             this.Persist();
+            result = snapshot ? instance.CreatePersistenceSnapshot() : instance;
         }
 
         NotificationQueue.Raise(this.TimersChanged, this);
@@ -257,7 +284,7 @@ public sealed partial class TimerScheduler : IDisposable
             NotificationQueue.Raise(this.TemplatesChanged, this);
         }
 
-        return instance;
+        return result;
     }
 
     public TimerInstance StartTimer(TimeSpan duration, string? name = null)
@@ -284,67 +311,49 @@ public sealed partial class TimerScheduler : IDisposable
         this._notifications.Drain();
     }
 
-    public void Pause(Guid timerId)
+    public void Pause(Guid timerId) => this.ChangeState(timerId, TimerState.Paused);
+
+    public void Resume(Guid timerId) => this.ChangeState(timerId, TimerState.Running);
+
+    public void Stop(Guid timerId) => this.ChangeState(timerId, TimerState.Cancelled);
+
+    internal (TimerInstance? Timer, bool Changed) ChangeState(Guid timerId, TimerState target, bool snapshot = false)
     {
         this.EnsureInitialized();
-        var now = DateTimeOffset.UtcNow;
+        var requestedAt = DateTimeOffset.UtcNow;
+        TimerInstance result;
         lock (this._gate)
         {
-            if (!this._timers.TryGetValue(timerId, out var timer) || timer.State != TimerState.Running)
+            if (!this._timers.TryGetValue(timerId, out var timer))
             {
-                return;
+                return (null, false);
             }
 
-            this.CancelScheduled(timerId);
-            var elapsed = CalculateElapsed(timer, now);
-            timer.TransitionToPaused(now, elapsed, false);
+            switch (target, timer.State)
+            {
+                case (TimerState.Paused, TimerState.Running):
+                    this.CancelScheduled(timerId);
+                    timer.TransitionToPaused(requestedAt, CalculateElapsed(timer, requestedAt), false);
+                    break;
+                case (TimerState.Running, TimerState.Paused):
+                    timer.TransitionToRunning(requestedAt, false);
+                    this.Schedule(timer);
+                    break;
+                case (TimerState.Cancelled, TimerState.Running or TimerState.Paused):
+                    this.CancelCountdown(timer, DateTimeOffset.UtcNow);
+                    break;
+                default:
+                    return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
+            }
+
             this.Persist();
             this._notifications.Enqueue(timer.NotifyStateChanged);
+            result = snapshot ? timer.CreatePersistenceSnapshot() : timer;
         }
 
         this._notifications.Drain();
         NotificationQueue.Raise(this.TimersChanged, this);
-    }
-
-    public void Resume(Guid timerId)
-    {
-        this.EnsureInitialized();
-        var now = DateTimeOffset.UtcNow;
-        lock (this._gate)
-        {
-            if (!this._timers.TryGetValue(timerId, out var timer) || timer.State != TimerState.Paused)
-            {
-                return;
-            }
-
-            timer.TransitionToRunning(now, false);
-            this.Schedule(timer);
-            this.Persist();
-            this._notifications.Enqueue(timer.NotifyStateChanged);
-        }
-
-        this._notifications.Drain();
-        NotificationQueue.Raise(this.TimersChanged, this);
-    }
-
-    public void Stop(Guid timerId)
-    {
-        this.EnsureInitialized();
-        lock (this._gate)
-        {
-            if (!this._timers.TryGetValue(timerId, out var timer) ||
-                timer.State is not (TimerState.Running or TimerState.Paused))
-            {
-                return;
-            }
-
-            this.CancelCountdown(timer, DateTimeOffset.UtcNow);
-            this.Persist();
-            this._notifications.Enqueue(timer.NotifyStateChanged);
-        }
-
-        this._notifications.Drain();
-        NotificationQueue.Raise(this.TimersChanged, this);
+        return (result, true);
     }
 
     internal TimerInstance? GetNextRunningTimer()
@@ -419,17 +428,27 @@ public sealed partial class TimerScheduler : IDisposable
 
     public TimerInstance? Restart(Guid timerId) => this.RestartCountdown(timerId, null);
 
+    internal TimerInstance? RestartSnapshot(Guid timerId) => this.RestartCountdown(timerId, null, snapshot: true);
+
     internal static bool CanExtend(TimerState state) =>
         state is TimerState.Running or TimerState.Paused or TimerState.Finished;
 
-    internal bool TryExtend(Guid timerId, TimeSpan extra)
+    internal bool TryExtend(Guid timerId, TimeSpan extra) => this.TryExtend(timerId, extra, snapshot: false).Changed;
+
+    internal (TimerInstance? Timer, bool Changed) TryExtend(Guid timerId, TimeSpan extra, bool snapshot)
     {
         this.EnsureInitialized();
+        TimerInstance result;
         lock (this._gate)
         {
-            if (extra <= TimeSpan.Zero || !this._timers.TryGetValue(timerId, out var timer) || !CanExtend(timer.State))
+            if (!this._timers.TryGetValue(timerId, out var timer))
             {
-                return false;
+                return (null, false);
+            }
+
+            if (extra <= TimeSpan.Zero || !CanExtend(timer.State))
+            {
+                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -442,12 +461,12 @@ public sealed partial class TimerScheduler : IDisposable
                 duration = (current > elapsed ? current : elapsed) + extra;
                 if (!TimerInstance.IsValidDuration(duration - elapsed, now))
                 {
-                    return false;
+                    return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
                 }
             }
             catch (OverflowException)
             {
-                return false;
+                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
             }
 
             if (expired)
@@ -463,14 +482,16 @@ public sealed partial class TimerScheduler : IDisposable
 
             this.PersistTimers();
             this._notifications.Enqueue(expired ? timer.NotifyStateChanged : timer.NotifyCountdownDurationChanged);
+            result = snapshot ? timer.CreatePersistenceSnapshot() : timer;
         }
 
         this._notifications.Drain();
         NotificationQueue.Raise(this.TimersChanged, this);
-        return true;
+        return (result, true);
     }
 
-    private TimerInstance? RestartCountdown(Guid timerId, TimeSpan? snoozeDuration, DateTimeOffset? finishedAt = null)
+    private TimerInstance? RestartCountdown(
+        Guid timerId, TimeSpan? snoozeDuration, DateTimeOffset? finishedAt = null, bool snapshot = false)
     {
         this.EnsureInitialized();
         TimerInstance? updated;
@@ -490,10 +511,10 @@ public sealed partial class TimerScheduler : IDisposable
 
             this.CancelScheduled(timerId);
             timer.TransitionToRestarted(now, false, snoozeDuration);
-            updated = timer;
-            this.Schedule(updated);
+            this.Schedule(timer);
             this.Persist();
             this._notifications.Enqueue(timer.NotifyStateChanged);
+            updated = snapshot ? timer.CreatePersistenceSnapshot() : timer;
         }
 
         this._notifications.Drain();
