@@ -13,8 +13,9 @@ internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
 {
     private TimerCallback? _callback;
     private object? _state;
+    private volatile bool _disposed;
     public TimeSpan DueTime { get; private set; } = Timeout.InfiniteTimeSpan;
-    public bool Disposed { get; private set; }
+    public bool Disposed => this._disposed;
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
@@ -48,7 +49,7 @@ internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
     public void Dispose()
     {
         this.DueTime = Timeout.InfiniteTimeSpan;
-        this.Disposed = true;
+        this._disposed = true;
     }
 
     public ValueTask DisposeAsync()
