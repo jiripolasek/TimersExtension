@@ -33,7 +33,7 @@ public sealed class IndexPageQueryTests
             using var scheduler = new TimerScheduler(storage);
             using var alarmService = new AlarmService();
             scheduler.StartTimer(TimeSpan.FromMinutes(10), "Focus");
-            scheduler.StartTimer(TimeSpan.FromMinutes(5), "Tea");
+            scheduler.StartTimer(TimeSpan.FromMinutes(5), "Eggs");
             using var page = new TimersIndexPage(
                 scheduler,
                 alarmService,
@@ -45,19 +45,19 @@ public sealed class IndexPageQueryTests
             Assert.Empty(page.GetItems());
             Assert.Equal(Strings.Page_Timers_NoMatches, page.EmptyContent?.Title);
 
-            page.SearchText = "tea";
+            page.SearchText = "eggs";
 
             var filteredItems = page.GetItems();
-            Assert.Contains(filteredItems, item => item.Title == "Tea");
+            Assert.Contains(filteredItems, item => item.Title == "Eggs");
             Assert.DoesNotContain(filteredItems, item => item.Title == "Focus");
 
             page.SearchText = "focsu";
             Assert.Contains(page.GetItems(), item => item.Title == "Focus");
 
-            page.SearchText = "tea 4m";
+            page.SearchText = "eggs 4m";
 
             var creationItem = Assert.IsType<ListItem>(page.GetItems()[0]);
-            Assert.Equal("tea 4m", creationItem.Title);
+            Assert.Equal("eggs 4m", creationItem.Title);
             Assert.StartsWith("Start timer · Ends at ", creationItem.Subtitle);
             var command = Assert.IsType<TimerFallbackCommand>(creationItem.Command);
             var searchResetNotified = false;
@@ -71,7 +71,7 @@ public sealed class IndexPageQueryTests
             var result = command.Invoke();
             var timer = scheduler.GetTimersSnapshot()[0];
 
-            Assert.Equal("tea", timer.Name);
+            Assert.Equal("eggs", timer.Name);
             Assert.Equal(TimeSpan.FromMinutes(4), timer.Duration);
             Assert.Equal(searchChangedOnStart ? "Focus" : string.Empty, page.SearchText);
             Assert.Equal(!searchChangedOnStart, searchResetNotified);
