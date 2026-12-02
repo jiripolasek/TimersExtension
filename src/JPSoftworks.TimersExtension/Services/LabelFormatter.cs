@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -43,7 +43,7 @@ internal static class LabelFormatter
             : ResourceFormatter.Format(Strings.Label_NameAndTimeFormat, title, FormatTemplateDuration(duration));
     }
 
-    public static string FormatTimerTargetSubtitle(TimerInstance? timer) =>
+    public static string FormatTimerTargetSubtitle(IReadOnlyTimer? timer) =>
         timer is null ? string.Empty : FormatTimerTargetSubtitle(timer.Name, timer.Duration);
 
     public static string FormatTimerTargetSubtitle(string? name, TimeSpan duration)
@@ -59,7 +59,7 @@ internal static class LabelFormatter
         return string.IsNullOrWhiteSpace(name) ? Strings.Label_DefaultStopwatchName : name.Trim();
     }
 
-    public static string FormatTimerListSubtitle(TimerInstance timer, bool showSeconds = true)
+    public static string FormatTimerListSubtitle(IReadOnlyTimer timer, bool showSeconds = true)
     {
         var state = timer.State;
         var isSnooze = timer.SnoozeDuration is not null;
@@ -105,7 +105,7 @@ internal static class LabelFormatter
             localEnd.ToString(format, CultureInfo.CurrentCulture));
     }
 
-    public static string FormatTimerDockSubtitle(TimerInstance timer, bool nameInTitle)
+    public static string FormatTimerDockSubtitle(IReadOnlyTimer timer, bool nameInTitle)
     {
         if (timer.State == TimerState.Finished)
         {
@@ -125,11 +125,11 @@ internal static class LabelFormatter
             : subtitle;
     }
 
-    private static string FormatTimerRemaining(TimerInstance timer, bool showSeconds) =>
+    private static string FormatTimerRemaining(IReadOnlyTimer timer, bool showSeconds) =>
         ResourceFormatter.Format(Strings.Subtitle_TimerLeftFormat,
             DurationParser.FormatCountdown(timer.Remaining, showSeconds));
 
-    public static string FormatStopwatchListSubtitle(StopwatchInstance stopwatch, DateOnly? today = null)
+    public static string FormatStopwatchListSubtitle(IReadOnlyStopwatch stopwatch, DateOnly? today = null)
     {
         var localDate = today ?? DateOnly.FromDateTime(DateTime.Today);
         var state = stopwatch.State;

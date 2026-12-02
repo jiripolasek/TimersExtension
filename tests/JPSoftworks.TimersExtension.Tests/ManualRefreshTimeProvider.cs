@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Threading;
@@ -18,6 +18,8 @@ internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
     public TimeSpan DueTime { get; private set; } = Timeout.InfiniteTimeSpan;
     public bool Disposed => this._disposed;
 
+    public Task TimerCreated => this._created.Task;
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         Assert.Null(this._callback);
@@ -27,8 +29,6 @@ internal sealed class ManualRefreshTimeProvider : TimeProvider, ITimer
         this._created.SetResult();
         return this;
     }
-
-    public Task TimerCreated => this._created.Task;
 
     public bool Change(TimeSpan dueTime, TimeSpan period)
     {

@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -10,22 +10,28 @@ using System.Threading;
 
 namespace JPSoftworks.TimersExtension.Services;
 
-internal sealed class NotificationQueue(Lock gate)
+internal sealed class NotificationQueue
 {
     private readonly Queue<Action> _pending = new();
+    private readonly Lock _gate;
     private bool _draining;
 
     public bool HasPending => this._draining || this._pending.Count > 0;
 
+    public NotificationQueue(Lock gate)
+    {
+        this._gate = gate;
+    }
+
     public void Enqueue(Action notification)
     {
-        Debug.Assert(gate.IsHeldByCurrentThread);
+        Debug.Assert(this._gate.IsHeldByCurrentThread);
         this._pending.Enqueue(notification);
     }
 
     public void Drain()
     {
-        lock (gate)
+        lock (this._gate)
         {
             if (this._draining)
             {
@@ -39,7 +45,7 @@ internal sealed class NotificationQueue(Lock gate)
         while (true)
         {
             Action? notification;
-            lock (gate)
+            lock (this._gate)
             {
                 if (!this._pending.TryDequeue(out notification))
                 {

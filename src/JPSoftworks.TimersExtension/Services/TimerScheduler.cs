@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -92,6 +92,12 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
+    internal bool IsTimerStoreReadOnly()
+    {
+        this.EnsureInitialized();
+        return this._storage.TimersAreReadOnly;
+    }
+
     public void Initialize()
     {
         List<TimerFinishedEventArgs> expired = [];
@@ -168,17 +174,34 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
-    public IReadOnlyList<TimerInstance> GetTimersSnapshot()
+    public IReadOnlyList<TimerInstance> GetTimersSnapshot() => this.GetTimers(true);
+
+    internal IReadOnlyList<IReadOnlyTimer> GetLiveTimers() => this.GetTimers(false);
+
+    private TimerInstance[] GetTimers(bool snapshot)
     {
         lock (this._gate)
         {
-            List<TimerInstance> list = [.. this._timers.Values];
-            list.Sort((a, b) => b.CreatedAt.CompareTo(a.CreatedAt));
-            return list;
+            var items = this._timers.Values.OrderByDescending(static item => item.CreatedAt);
+            if (!snapshot)
+            {
+                return items.ToArray();
+            }
+
+            var capturedAt = DateTimeOffset.UtcNow;
+            return items.Select(item => item.CreateSnapshot(capturedAt)).ToArray();
         }
     }
 
-    internal TimerInstance? GetLastStartedTimer()
+    internal Guid[] GetTimerIds()
+    {
+        lock (this._gate)
+        {
+            return this._timers.Keys.ToArray();
+        }
+    }
+
+    internal IReadOnlyTimer? GetLastStartedTimer()
     {
         lock (this._gate)
         {
@@ -202,7 +225,7 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
-    public TimerInstance? TryGetTimer(Guid timerId)
+    public IReadOnlyTimer? TryGetTimer(Guid timerId)
     {
         lock (this._gate)
         {
@@ -214,33 +237,99 @@ public sealed partial class TimerScheduler : IDisposable
     {
         lock (this._gate)
         {
-            return this._timers.GetValueOrDefault(timerId)?.CreatePersistenceSnapshot();
+            return this._timers.GetValueOrDefault(timerId)?.CreateSnapshot();
         }
     }
 
     internal (TimerInstance[] Page, Guid[] Ids) GetTimerPage(
-        bool all, int offset, int count, Func<TimerInstance, bool> hasPendingAlarm)
+        bool all,
+        int offset,
+        int count,
+        Func<TimerInstance, bool> hasPendingAlarm)
     {
         lock (this._gate)
         {
             var page = this._timers.Values
                 .Where(timer => all || timer.State is TimerState.Running or TimerState.Paused || hasPendingAlarm(timer))
                 .OrderByDescending(static timer => timer.CreatedAt).ThenBy(static timer => timer.Id)
-                .Skip(offset).Take(count).Select(static timer => timer.CreatePersistenceSnapshot()).ToArray();
+                .Skip(offset).Take(count).Select(static timer => timer.CreateSnapshot()).ToArray();
             return (page, this._timers.Keys.ToArray());
         }
     }
 
     public TimerInstance StartTimer(TimerDefinition definition, bool saveAsTemplate = false) =>
-        this.StartTimer(definition, saveAsTemplate, null);
+        this.StartTimer(definition, saveAsTemplate, null, out _);
 
-    internal TimerInstance StartTimerSnapshot(TimerDefinition definition) =>
-        this.StartTimer(definition, false, null, snapshot: true);
+    internal TimerInstance StartTimerSnapshot(TimerDefinition definition, out Task saved)
+    {
+        var timer = this.StartTimer(definition, false, null, out var saves, true);
+        saved = saves.Template is { } templateSave ? Task.WhenAll(saves.Timer, templateSave) : saves.Timer;
+        return timer;
+    }
 
     private TimerInstance StartTimer(
-        TimerDefinition definition, bool saveAsTemplate, TimeSpan? snoozeDuration, bool snapshot = false)
+        TimerDefinition definition,
+        bool saveAsTemplate,
+        TimeSpan? snoozeDuration,
+        out (Task Timer, Task? Template) saves,
+        bool snapshot = false)
     {
         this.EnsureInitialized();
+        TimerInstance result;
+        lock (this._gate)
+        {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            var timer = this.StartTimerCore(definition, definition.IsTemplate || saveAsTemplate, snoozeDuration,
+                out var timerSave);
+            saves = (timerSave, null);
+            if (timer.IsTemplate)
+            {
+                this._templates.Add(new TimerDefinition(timer.Name, timer.Duration, true)
+                {
+                    AlarmSoundId = timer.AlarmSoundId
+                });
+                saves.Template = this.PersistTemplates();
+            }
+
+            result = snapshot ? timer.CreateSnapshot() : timer;
+        }
+
+        NotificationQueue.Raise(this.TimersChanged, this);
+        if (result.IsTemplate)
+        {
+            NotificationQueue.Raise(this.TemplatesChanged, this);
+        }
+
+        return result;
+    }
+
+    internal TimerInstance? StartFromTemplate(Guid templateId, out Task saved)
+    {
+        saved = Task.CompletedTask;
+        this.EnsureInitialized();
+        TimerInstance timer;
+        lock (this._gate)
+        {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            var template = this._templates.Find(item => item.Id == templateId);
+            if (template is null)
+            {
+                return null;
+            }
+
+            timer = this.StartTimerCore(template, false, null, out saved).CreateSnapshot();
+        }
+
+        NotificationQueue.Raise(this.TimersChanged, this);
+        return timer;
+    }
+
+    private TimerInstance StartTimerCore(
+        TimerDefinition definition,
+        bool saveAsTemplate,
+        TimeSpan? snoozeDuration,
+        out Task saved)
+    {
         var now = DateTimeOffset.UtcNow;
         if (!TimerInstance.IsValidDuration(definition.Duration, now))
         {
@@ -258,33 +347,14 @@ public sealed partial class TimerScheduler : IDisposable
             CreatedAt = now,
             StartedAt = now,
             State = TimerState.Running,
-            IsTemplate = definition.IsTemplate || saveAsTemplate
+            IsTemplate = saveAsTemplate
         };
 
-        TimerInstance result;
-        lock (this._gate)
-        {
-            this._timers[instance.Id] = instance;
-            if (instance.IsTemplate)
-            {
-                this._templates.Add(NormalizeTemplate(new TimerDefinition(instance.Name, instance.Duration, true)
-                {
-                    AlarmSoundId = instance.AlarmSoundId
-                }));
-            }
+        this._timers.Add(instance.Id, instance);
+        this.Schedule(instance);
+        saved = this.PersistTimers();
 
-            this.Schedule(instance);
-            this.Persist();
-            result = snapshot ? instance.CreatePersistenceSnapshot() : instance;
-        }
-
-        NotificationQueue.Raise(this.TimersChanged, this);
-        if (instance.IsTemplate)
-        {
-            NotificationQueue.Raise(this.TemplatesChanged, this);
-        }
-
-        return result;
+        return instance;
     }
 
     public TimerInstance StartTimer(TimeSpan duration, string? name = null)
@@ -298,6 +368,7 @@ public sealed partial class TimerScheduler : IDisposable
         var selectedSoundId = AlarmSoundCatalog.Find(soundId)?.Id;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._timers.TryGetValue(timerId, out var timer) || timer.AlarmSoundId == selectedSoundId)
             {
                 return;
@@ -311,19 +382,25 @@ public sealed partial class TimerScheduler : IDisposable
         this._notifications.Drain();
     }
 
-    public void Pause(Guid timerId) => this.ChangeState(timerId, TimerState.Paused);
+    public void Pause(Guid timerId) => this.ChangeState(timerId, TimerState.Paused, out _);
 
-    public void Resume(Guid timerId) => this.ChangeState(timerId, TimerState.Running);
+    public void Resume(Guid timerId) => this.ChangeState(timerId, TimerState.Running, out _);
 
-    public void Stop(Guid timerId) => this.ChangeState(timerId, TimerState.Cancelled);
+    public void Stop(Guid timerId) => this.ChangeState(timerId, TimerState.Cancelled, out _);
 
-    internal (TimerInstance? Timer, bool Changed) ChangeState(Guid timerId, TimerState target, bool snapshot = false)
+    internal (TimerInstance? Timer, bool Changed) ChangeState(
+        Guid timerId,
+        TimerState target,
+        out Task saved,
+        bool snapshot = false)
     {
+        saved = Task.CompletedTask;
         this.EnsureInitialized();
         var requestedAt = DateTimeOffset.UtcNow;
         TimerInstance result;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._timers.TryGetValue(timerId, out var timer))
             {
                 return (null, false);
@@ -343,12 +420,12 @@ public sealed partial class TimerScheduler : IDisposable
                     this.CancelCountdown(timer, DateTimeOffset.UtcNow);
                     break;
                 default:
-                    return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
+                    return (snapshot ? timer.CreateSnapshot() : timer, false);
             }
 
-            this.Persist();
+            saved = this.PersistTimers();
             this._notifications.Enqueue(timer.NotifyStateChanged);
-            result = snapshot ? timer.CreatePersistenceSnapshot() : timer;
+            result = snapshot ? timer.CreateSnapshot() : timer;
         }
 
         this._notifications.Drain();
@@ -356,7 +433,7 @@ public sealed partial class TimerScheduler : IDisposable
         return (result, true);
     }
 
-    internal TimerInstance? GetNextRunningTimer()
+    internal IReadOnlyTimer? GetNextRunningTimer()
     {
         lock (this._gate)
         {
@@ -370,6 +447,7 @@ public sealed partial class TimerScheduler : IDisposable
         TimerInstance? next;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             var now = DateTimeOffset.UtcNow;
             next = this.FindNextRunningTimer(now);
             if (next is null)
@@ -401,6 +479,7 @@ public sealed partial class TimerScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             foreach (var timer in this._timers.Values)
             {
                 if (timer.State is not (TimerState.Running or TimerState.Paused))
@@ -415,7 +494,7 @@ public sealed partial class TimerScheduler : IDisposable
 
             if (changed)
             {
-                this.Persist();
+                this.PersistTimers();
             }
         }
 
@@ -426,21 +505,24 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
-    public TimerInstance? Restart(Guid timerId) => this.RestartCountdown(timerId, null);
+    public TimerInstance? Restart(Guid timerId) => this.RestartCountdown(timerId, null, out _);
 
-    internal TimerInstance? RestartSnapshot(Guid timerId) => this.RestartCountdown(timerId, null, snapshot: true);
+    internal TimerInstance? RestartSnapshot(Guid timerId, out Task saved) =>
+        this.RestartCountdown(timerId, null, out saved, snapshot: true);
 
     internal static bool CanExtend(TimerState state) =>
         state is TimerState.Running or TimerState.Paused or TimerState.Finished;
 
-    internal bool TryExtend(Guid timerId, TimeSpan extra) => this.TryExtend(timerId, extra, snapshot: false).Changed;
+    internal bool TryExtend(Guid timerId, TimeSpan extra) => this.TryExtend(timerId, extra, out _, false).Changed;
 
-    internal (TimerInstance? Timer, bool Changed) TryExtend(Guid timerId, TimeSpan extra, bool snapshot)
+    internal (TimerInstance? Timer, bool Changed) TryExtend(Guid timerId, TimeSpan extra, out Task saved, bool snapshot)
     {
+        saved = Task.CompletedTask;
         this.EnsureInitialized();
         TimerInstance result;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._timers.TryGetValue(timerId, out var timer))
             {
                 return (null, false);
@@ -448,7 +530,7 @@ public sealed partial class TimerScheduler : IDisposable
 
             if (extra <= TimeSpan.Zero || !CanExtend(timer.State))
             {
-                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
+                return (snapshot ? timer.CreateSnapshot() : timer, false);
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -461,12 +543,12 @@ public sealed partial class TimerScheduler : IDisposable
                 duration = (current > elapsed ? current : elapsed) + extra;
                 if (!TimerInstance.IsValidDuration(duration - elapsed, now))
                 {
-                    return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
+                    return (snapshot ? timer.CreateSnapshot() : timer, false);
                 }
             }
             catch (OverflowException)
             {
-                return (snapshot ? timer.CreatePersistenceSnapshot() : timer, false);
+                return (snapshot ? timer.CreateSnapshot() : timer, false);
             }
 
             if (expired)
@@ -480,9 +562,9 @@ public sealed partial class TimerScheduler : IDisposable
                 this.Schedule(timer);
             }
 
-            this.PersistTimers();
+            saved = this.PersistTimers();
             this._notifications.Enqueue(expired ? timer.NotifyStateChanged : timer.NotifyCountdownDurationChanged);
-            result = snapshot ? timer.CreatePersistenceSnapshot() : timer;
+            result = snapshot ? timer.CreateSnapshot() : timer;
         }
 
         this._notifications.Drain();
@@ -491,13 +573,19 @@ public sealed partial class TimerScheduler : IDisposable
     }
 
     private TimerInstance? RestartCountdown(
-        Guid timerId, TimeSpan? snoozeDuration, DateTimeOffset? finishedAt = null, bool snapshot = false)
+        Guid timerId,
+        TimeSpan? snoozeDuration,
+        out Task saved,
+        DateTimeOffset? finishedAt = null,
+        bool snapshot = false)
     {
+        saved = Task.CompletedTask;
         this.EnsureInitialized();
         TimerInstance? updated;
         var now = DateTimeOffset.UtcNow;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._timers.TryGetValue(timerId, out var timer))
             {
                 return null;
@@ -506,15 +594,15 @@ public sealed partial class TimerScheduler : IDisposable
             if (((snoozeDuration.HasValue || finishedAt.HasValue) && timer.State != TimerState.Finished)
                 || (finishedAt.HasValue && timer.PausedAt != finishedAt))
             {
-                return timer;
+                return snapshot ? timer.CreateSnapshot() : timer;
             }
 
             this.CancelScheduled(timerId);
             timer.TransitionToRestarted(now, false, snoozeDuration);
             this.Schedule(timer);
-            this.Persist();
+            saved = this.PersistTimers();
             this._notifications.Enqueue(timer.NotifyStateChanged);
-            updated = snapshot ? timer.CreatePersistenceSnapshot() : timer;
+            updated = snapshot ? timer.CreateSnapshot() : timer;
         }
 
         this._notifications.Drain();
@@ -536,13 +624,14 @@ public sealed partial class TimerScheduler : IDisposable
         }
 
         TimeSpan? snooze = result.Kind == AlarmClosedKind.Snooze ? AlarmService.SnoozeDuration : null;
-        if (this.RestartCountdown(result.TimerId, snooze, result.FinishedAt) is null && result.FinishedAt is null)
+        if (this.RestartCountdown(result.TimerId, snooze, out _, result.FinishedAt) is null &&
+            result.FinishedAt is null)
         {
             var definition = new TimerDefinition(result.TimerName ?? string.Empty, result.OriginalDuration)
             {
                 AlarmSoundId = result.AlarmSoundId
             };
-            this.StartTimer(definition, false, snooze);
+            this.StartTimer(definition, false, snooze, out _);
         }
     }
 
@@ -563,6 +652,7 @@ public sealed partial class TimerScheduler : IDisposable
         this.EnsureInitialized();
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             this._templates.Add(NormalizeTemplate(definition));
             this.PersistTemplates();
         }
@@ -575,13 +665,20 @@ public sealed partial class TimerScheduler : IDisposable
         this.EnsureInitialized();
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             var index = this._templates.FindIndex(template => template.Id == definition.Id);
             if (index < 0)
             {
                 return false;
             }
 
-            this._templates[index] = NormalizeTemplate(definition);
+            var updated = NormalizeTemplate(definition);
+            if (updated == this._templates[index])
+            {
+                return true;
+            }
+
+            this._templates[index] = updated;
             this.PersistTemplates();
         }
 
@@ -594,16 +691,12 @@ public sealed partial class TimerScheduler : IDisposable
         this.EnsureInitialized();
         lock (this._gate)
         {
-            var filtered = new List<TimerDefinition>(this._templates.Count);
-            foreach (var template in this._templates)
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            if (this._templates.RemoveAll(template => template.Id == templateId) == 0)
             {
-                if (template.Id != templateId)
-                {
-                    filtered.Add(template);
-                }
+                return;
             }
 
-            this._templates = filtered;
             this.PersistTemplates();
         }
 
@@ -615,6 +708,7 @@ public sealed partial class TimerScheduler : IDisposable
         this.EnsureInitialized();
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._timers.ContainsKey(timerId))
             {
                 return;
@@ -622,7 +716,7 @@ public sealed partial class TimerScheduler : IDisposable
 
             this.CancelScheduled(timerId);
             this._timers.Remove(timerId);
-            this.Persist();
+            this.PersistTimers();
         }
 
         NotificationQueue.Raise(this.TimersChanged, this);
@@ -635,6 +729,7 @@ public sealed partial class TimerScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (this._timers.Count == 0)
             {
                 return;
@@ -646,7 +741,7 @@ public sealed partial class TimerScheduler : IDisposable
             }
 
             this._timers.Clear();
-            this.Persist();
+            this.PersistTimers();
         }
 
         NotificationQueue.Raise(this.TimersChanged, this);
@@ -658,6 +753,7 @@ public sealed partial class TimerScheduler : IDisposable
         this.EnsureInitialized();
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             var removed = false;
             foreach (var (id, state, endedAt) in entries)
             {
@@ -812,28 +908,13 @@ public sealed partial class TimerScheduler : IDisposable
         }
     }
 
-    private void Persist()
+    private Task PersistTimers()
     {
-        this.PersistTimers();
-        this.PersistTemplates();
+        var timers = this._timers.Values.Select(static item => item.CreateSnapshot()).ToArray();
+        return this._storage.SaveTimers(timers);
     }
 
-    private void PersistTimers()
-    {
-        // Capture and queue each snapshot under the caller's lock so writes follow mutation order.
-        var timers = new List<TimerInstance>(this._timers.Count);
-        foreach (var timer in this._timers.Values)
-        {
-            timers.Add(timer.CreatePersistenceSnapshot());
-        }
-
-        this._storage.SaveTimers(timers);
-    }
-
-    private void PersistTemplates()
-    {
-        this._storage.SaveTemplates(this._templates);
-    }
+    private Task PersistTemplates() => this._storage.SaveTemplates(this._templates);
 
     private void EnsureInitialized()
     {

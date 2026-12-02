@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Buffers;
@@ -12,13 +12,7 @@ using JPSoftworks.TimersExtension.Resources;
 
 namespace JPSoftworks.TimersExtension.Services;
 
-internal sealed record TimerParsingResources(
-    string HourAliases,
-    string MinuteAliases,
-    string SecondAliases,
-    string EndTimePattern,
-    string TimerPrefixes,
-    string StopwatchPrefixes)
+internal sealed record TimerParsingResources
 {
     private static readonly ResourceSet NeutralResources =
         Strings.ResourceManager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!;
@@ -28,6 +22,28 @@ internal sealed record TimerParsingResources(
     public static TimerParsingResources Current => ForCulture(UICulture);
 
     public static TimerParsingResources Invariant { get; } = ForCulture(CultureInfo.InvariantCulture);
+    public string HourAliases { get; init; }
+    public string MinuteAliases { get; init; }
+    public string SecondAliases { get; init; }
+    public string EndTimePattern { get; init; }
+    public string TimerPrefixes { get; init; }
+    public string StopwatchPrefixes { get; init; }
+
+    public TimerParsingResources(
+        string HourAliases,
+        string MinuteAliases,
+        string SecondAliases,
+        string EndTimePattern,
+        string TimerPrefixes,
+        string StopwatchPrefixes)
+    {
+        this.HourAliases = HourAliases;
+        this.MinuteAliases = MinuteAliases;
+        this.SecondAliases = SecondAliases;
+        this.EndTimePattern = EndTimePattern;
+        this.TimerPrefixes = TimerPrefixes;
+        this.StopwatchPrefixes = StopwatchPrefixes;
+    }
 
     private static TimerParsingResources ForCulture(CultureInfo culture) => new(
         GetAliases("Parsing.HourAliases", culture),
@@ -84,7 +100,8 @@ internal sealed record TimerParsingResources(
         return length == 0 || length == query.Length ? null : query[length..].TrimStart();
     }
 
-    public static bool HasUnspacedGrammar(CultureInfo culture) => culture.TwoLetterISOLanguageName is "ja" or "ko" or "zh";
+    public static bool HasUnspacedGrammar(CultureInfo culture) =>
+        culture.TwoLetterISOLanguageName is "ja" or "ko" or "zh";
 
     public static bool ContainsCjk(string text)
     {
@@ -114,9 +131,11 @@ internal sealed record TimerParsingResources(
         var longest = 0;
         foreach (var aliases in new[] { this.HourAliases, this.MinuteAliases, this.SecondAliases })
         {
-            foreach (var alias in aliases.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            foreach (var alias in aliases.Split('|',
+                         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
-                if (culture.CompareInfo.IsPrefix(text.AsSpan(), alias.AsSpan(), CompareOptions.IgnoreCase, out var length)
+                if (culture.CompareInfo.IsPrefix(text.AsSpan(), alias.AsSpan(), CompareOptions.IgnoreCase,
+                        out var length)
                     && length > longest && length < text.Length && IsCjkAt(text, length))
                 {
                     longest = length;
@@ -133,11 +152,13 @@ internal sealed record TimerParsingResources(
         foreach (var prefix in prefixes.Split('|',
                      StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            if (comparison.IsPrefix(query.AsSpan(), prefix.AsSpan(), CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth,
+            if (comparison.IsPrefix(query.AsSpan(), prefix.AsSpan(),
+                    CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth,
                     out var length)
                 && length > longest && (length == query.Length || char.IsWhiteSpace(query[length])
-                                        || (unspaced && IsCjkBefore(prefix, prefix.Length)
-                                                     && (IsCjkAt(query, length) || char.IsDigit(query[length])))))
+                                                               || (unspaced && IsCjkBefore(prefix, prefix.Length)
+                                                                            && (IsCjkAt(query, length) ||
+                                                                                char.IsDigit(query[length])))))
             {
                 longest = length;
             }
@@ -158,5 +179,21 @@ internal sealed record TimerParsingResources(
         }
 
         return false;
+    }
+
+    public void Deconstruct(
+        out string HourAliases,
+        out string MinuteAliases,
+        out string SecondAliases,
+        out string EndTimePattern,
+        out string TimerPrefixes,
+        out string StopwatchPrefixes)
+    {
+        HourAliases = this.HourAliases;
+        MinuteAliases = this.MinuteAliases;
+        SecondAliases = this.SecondAliases;
+        EndTimePattern = this.EndTimePattern;
+        TimerPrefixes = this.TimerPrefixes;
+        StopwatchPrefixes = this.StopwatchPrefixes;
     }
 }

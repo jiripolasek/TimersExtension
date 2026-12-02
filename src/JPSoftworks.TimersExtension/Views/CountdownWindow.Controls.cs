@@ -1,15 +1,15 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Windows.ApplicationModel;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Resources;
-using Windows.ApplicationModel;
 
 namespace JPSoftworks.TimersExtension.Views;
 
@@ -30,7 +30,10 @@ internal sealed unsafe partial class CountdownWindow
     private const int ControlsIdleMs = 2500;
     private const int ControlsFadeMs = 220;
     private const int CompletionPulsePeriodMs = 1_538;
-    private readonly (string? Label, ButtonAction Action)[] _actions = new (string?, ButtonAction)[OpenCommandPaletteItem + 1];
+
+    private readonly (string? Label, ButtonAction Action)[] _actions
+        = new (string?, ButtonAction)[OpenCommandPaletteItem + 1];
+
     private nint _actionsButton;
     private Rect _actionsBounds;
     private nint _playbackButton;
@@ -55,25 +58,10 @@ internal sealed unsafe partial class CountdownWindow
     private bool _fullscreen;
     private WindowPlacement _windowedPlacement;
 
-    private enum ButtonAction
-    {
-        None,
-        Start,
-        Pause,
-        Resume,
-        Restart,
-        Stop,
-        Lap,
-        Reset,
-        Fullscreen,
-        AlwaysOnTop,
-        OpenCommandPalette
-    }
-
     private void CreateButtons()
     {
-        this._resetButton = this.CreateButton(Strings.Action_Reset, ResetButtonId, enabled: false);
-        this._playbackButton = this.CreateButton(Strings.Action_Start, PlaybackButtonId, enabled: false);
+        this._resetButton = this.CreateButton(Strings.Action_Reset, ResetButtonId, false);
+        this._playbackButton = this.CreateButton(Strings.Action_Start, PlaybackButtonId, false);
         this._actionsButton = this.CreateButton(Strings.Page_Actions, ActionsButtonId);
         this._closeButton = this.CreateButton(Strings.Action_Close, CloseButtonId);
         this._actions[FullscreenItem] = (Strings.Action_FullScreen, ButtonAction.Fullscreen);
@@ -116,8 +104,12 @@ internal sealed unsafe partial class CountdownWindow
         var buttonWidth = this.Scale(36);
         var right = width - this.Scale(3);
         var left = right - buttonWidth;
-        this._closeBounds = new Rect { Left = left, Top = this._topResizeHeight, Right = right, Bottom = this._headerHeight };
-        PlaceControl(this._closeButton, left, this._topResizeHeight, buttonWidth, this._headerHeight - this._topResizeHeight);
+        this._closeBounds = new Rect
+        {
+            Left = left, Top = this._topResizeHeight, Right = right, Bottom = this._headerHeight
+        };
+        PlaceControl(this._closeButton, left, this._topResizeHeight, buttonWidth,
+            this._headerHeight - this._topResizeHeight);
     }
 
     private void UpdatePrimaryAction(string label, ButtonAction action)
@@ -153,7 +145,8 @@ internal sealed unsafe partial class CountdownWindow
             if (GetFocus() == button)
             {
                 _ = SetFocus(button == this._resetButton && this._actions[0].Action != ButtonAction.None
-                    ? this._playbackButton : this._actionsButton);
+                    ? this._playbackButton
+                    : this._actionsButton);
             }
         }
 
@@ -173,7 +166,7 @@ internal sealed unsafe partial class CountdownWindow
 
         var client = screen;
         if (ScreenToClient(this._handle, ref client) == 0 || !this._clientBounds.Contains(client)
-            || client.Y < this._headerHeight)
+                                                          || client.Y < this._headerHeight)
         {
             return false;
         }
@@ -215,7 +208,7 @@ internal sealed unsafe partial class CountdownWindow
                 {
                     _ = AppendMenu(menu, 0x0800, 0, null); // MF_SEPARATOR
                 }
-                else if (index == OpenCommandPaletteItem && selection is TimerInstance)
+                else if (index == OpenCommandPaletteItem && selection is IReadOnlyTimer)
                 {
                     this.AppendProgressDirectionMenu(menu);
                 }
@@ -227,7 +220,8 @@ internal sealed unsafe partial class CountdownWindow
             }
 
             _ = SetForegroundWindow(this._handle);
-            chosen = TrackPopupMenuEx(menu, 0x0102, origin.X, origin.Y, this._handle, 0); // TPM_RETURNCMD | TPM_RIGHTBUTTON
+            chosen = TrackPopupMenuEx(menu, 0x0102, origin.X, origin.Y, this._handle,
+                0); // TPM_RETURNCMD | TPM_RIGHTBUTTON
         }
         finally
         {
@@ -444,7 +438,9 @@ internal sealed unsafe partial class CountdownWindow
             return;
         }
 
-        var opacity = this._animationsEnabled ? 255 - (int)(Math.Min(elapsed, ControlsFadeMs) * 255 / ControlsFadeMs) : 0;
+        var opacity = this._animationsEnabled
+            ? 255 - (int)(Math.Min(elapsed, ControlsFadeMs) * 255 / ControlsFadeMs)
+            : 0;
         this.SetControlsOpacity((byte)opacity);
         if (opacity == 0)
         {
@@ -490,7 +486,7 @@ internal sealed unsafe partial class CountdownWindow
             this.OpenCommandPalette();
             return;
         }
-        else if (this._selection is TimerInstance timer && this._timers is { } timers)
+        else if (this._selection is IReadOnlyTimer timer && this._timers is { } timers)
         {
             switch (action)
             {
@@ -508,7 +504,7 @@ internal sealed unsafe partial class CountdownWindow
                     break;
             }
         }
-        else if (this._selection is StopwatchInstance stopwatch && this._stopwatches is { } stopwatches)
+        else if (this._selection is IReadOnlyStopwatch stopwatch && this._stopwatches is { } stopwatches)
         {
             switch (action)
             {
@@ -542,14 +538,14 @@ internal sealed unsafe partial class CountdownWindow
         {
             using var process = Process.Start(new ProcessStartInfo(this.GetCommandPaletteLink())
             {
-                UseShellExecute = true,
-                ErrorDialogParentHandle = this._handle
+                UseShellExecute = true, ErrorDialogParentHandle = this._handle
             });
         }
         catch (Win32Exception ex)
         {
             Trace.TraceWarning("Could not open Command Palette: {0}", ex.Message);
-            _ = MessageBox(this._handle, Strings.Window_CommandPaletteUnavailable, Strings.Action_OpenCommandPalette, 0x30); // MB_ICONWARNING
+            _ = MessageBox(this._handle, Strings.Window_CommandPaletteUnavailable, Strings.Action_OpenCommandPalette,
+                0x30); // MB_ICONWARNING
         }
     }
 
@@ -557,8 +553,8 @@ internal sealed unsafe partial class CountdownWindow
     {
         var commandId = this._selection switch
         {
-            TimerInstance timer => CommandIds.TimerDetailLink(timer.Id),
-            StopwatchInstance stopwatch => CommandIds.StopwatchDetailLink(stopwatch.Id),
+            IReadOnlyTimer timer => CommandIds.TimerDetailLink(timer.Id),
+            IReadOnlyStopwatch stopwatch => CommandIds.StopwatchDetailLink(stopwatch.Id),
             _ => null
         };
         if (commandId is null)
@@ -619,7 +615,7 @@ internal sealed unsafe partial class CountdownWindow
                 return true;
             case 0x0D when hwnd == this._playbackButton: // Enter
             case 0x0D when hwnd == this._resetButton:
-                if (((long)keyData & (1L << 30)) == 0)
+                if ((keyData & (1L << 30)) == 0)
                 {
                     this.InvokeAction(hwnd == this._resetButton ? this._resetAction : this._actions[0].Action);
                 }
@@ -631,7 +627,7 @@ internal sealed unsafe partial class CountdownWindow
             case 0x5D: // Menu key
             case 0x79 when GetKeyState(0x10) < 0: // Shift+F10
             case 0x0D when hwnd == this._actionsButton: // Enter
-                if (((long)keyData & (1L << 30)) == 0)
+                if ((keyData & (1L << 30)) == 0)
                 {
                     this.ShowActionsMenu();
                 }
@@ -639,7 +635,7 @@ internal sealed unsafe partial class CountdownWindow
                 return true;
             case 0x7A: // F11
             case 0x1B when this._fullscreen: // Escape
-                if (((long)keyData & (1L << 30)) == 0)
+                if ((keyData & (1L << 30)) == 0)
                 {
                     this.ToggleFullscreen();
                 }
@@ -651,7 +647,13 @@ internal sealed unsafe partial class CountdownWindow
     }
 
     [UnmanagedCallersOnly]
-    private static nint ButtonProcedure(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint parentWindow)
+    private static nint ButtonProcedure(
+        nint hwnd,
+        uint message,
+        nuint wParam,
+        nint lParam,
+        nuint id,
+        nuint parentWindow)
     {
         try
         {
@@ -716,7 +718,8 @@ internal sealed unsafe partial class CountdownWindow
         {
             this._fullscreen = false;
             CheckWindowLayout(SetWindowLong(this._handle, -16, WindowStyle | 0x10000000)); // GWL_STYLE | WS_VISIBLE
-            this.ApplyBounds(default, 0x0037); // SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE
+            this.ApplyBounds(default,
+                0x0037); // SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE
             var placement = this._windowedPlacement;
             CheckWindowLayout(SetWindowPlacement(this._handle, in placement));
         }
@@ -749,4 +752,19 @@ internal sealed unsafe partial class CountdownWindow
     }
 
     private void FitFullscreen() => this.ApplyBounds(this.GetCurrentMonitor().Monitor, 0x0034);
+
+    private enum ButtonAction
+    {
+        None,
+        Start,
+        Pause,
+        Resume,
+        Restart,
+        Stop,
+        Lap,
+        Reset,
+        Fullscreen,
+        AlwaysOnTop,
+        OpenCommandPalette
+    }
 }

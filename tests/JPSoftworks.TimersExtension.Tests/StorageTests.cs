@@ -1,9 +1,10 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -25,12 +26,11 @@ public sealed class StorageTests : IDisposable
     [Fact]
     public void StarterTemplatesAreSavedOnceAndStayDeleted()
     {
-        var settingsPath = Path.Combine(this._directory, "settings.json");
         Guid[] originalIds;
         using (var storage = new TimerStorage(this._directory))
         using (var scheduler = new TimerScheduler(storage))
         {
-            storage.InitializeStarterTemplates(settingsPath);
+            storage.InitializeStarterTemplates();
             scheduler.Initialize();
             var starters = scheduler.GetTemplatesSnapshot();
             Assert.Equal([TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(30), TimeSpan.FromHours(1)],
@@ -43,7 +43,7 @@ public sealed class StorageTests : IDisposable
         using (var storage = new TimerStorage(this._directory))
         using (var scheduler = new TimerScheduler(storage))
         {
-            storage.InitializeStarterTemplates(settingsPath);
+            storage.InitializeStarterTemplates();
             scheduler.Initialize();
             Assert.Equal(originalIds, scheduler.GetTemplatesSnapshot().Select(template => template.Id));
             foreach (var id in originalIds)
@@ -54,9 +54,36 @@ public sealed class StorageTests : IDisposable
 
         using var reopenedStorage = new TimerStorage(this._directory);
         using var reopenedScheduler = new TimerScheduler(reopenedStorage);
-        reopenedStorage.InitializeStarterTemplates(settingsPath);
+        reopenedStorage.InitializeStarterTemplates();
         reopenedScheduler.Initialize();
         Assert.Empty(reopenedScheduler.GetTemplatesSnapshot());
+    }
+
+    [Fact]
+    public void TimerOnlyChangesPreserveThePreviousTemplateBackup()
+    {
+        var template = new TimerDefinition("Before", TimeSpan.FromMinutes(5), true);
+        using (var seed = new TimerStorage(this._directory))
+        {
+            seed.SaveTemplates([template]);
+            seed.SaveTemplates([template with { Name = "After" }]);
+        }
+
+        var path = Path.Combine(this._directory, "templates.json");
+        var backup = File.ReadAllText(path + ".bak");
+        Assert.NotEqual(backup, File.ReadAllText(path));
+
+        using (var store = new TimerStorage(this._directory))
+        using (var scheduler = new TimerScheduler(store))
+        {
+            var timer = scheduler.StartTimer(TimeSpan.FromHours(1));
+            scheduler.Pause(timer.Id);
+            scheduler.Restart(timer.Id);
+            scheduler.StopAll();
+            scheduler.RemoveTimer(timer.Id);
+        }
+
+        Assert.Equal(backup, File.ReadAllText(path + ".bak"));
     }
 
     [Theory]
@@ -67,20 +94,16 @@ public sealed class StorageTests : IDisposable
     [InlineData("settings.json")]
     public void StarterTemplatesAreSkippedForExistingProfiles(string existingFile)
     {
-        var profileDirectory = Path.Combine(this._directory, "profile");
-        var settingsPath = Path.Combine(this._directory, "settings.json");
-        Directory.CreateDirectory(profileDirectory);
-        var existingPath = existingFile == "settings.json"
-            ? settingsPath
-            : Path.Combine(profileDirectory, existingFile);
+        Directory.CreateDirectory(this._directory);
+        var existingPath = Path.Combine(this._directory, existingFile);
         File.WriteAllText(existingPath, "[]");
 
-        using var storage = new TimerStorage(profileDirectory);
-        storage.InitializeStarterTemplates(settingsPath);
+        using var storage = new TimerStorage(this._directory);
+        storage.InitializeStarterTemplates();
 
         Assert.Empty(storage.LoadTemplates());
         Assert.Equal("[]", File.ReadAllText(existingPath));
-        Assert.Equal(existingFile == "templates.json", File.Exists(Path.Combine(profileDirectory, "templates.json")));
+        Assert.Equal(existingFile == "templates.json", File.Exists(Path.Combine(this._directory, "templates.json")));
     }
 
     [Fact]
@@ -132,34 +155,36 @@ public sealed class StorageTests : IDisposable
     public async Task PersistenceRecoversAfterTemporaryFileCleanupFails()
     {
         var path = Path.Combine(this._directory, "timers.json");
-        var storage = new JsonStorageService<TimerInstance>(path, TimerJsonContext.Default.TimerInstanceArray);
-        var pendingField
-            = typeof(JsonStorageService<TimerInstance>).GetField("_persistTask",
-                BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Task Pending() => (Task)pendingField.GetValue(storage)!;
+        var notices = new List<string>();
+        var storage = new JsonStorageService<TimerInstance>(path, TimerJsonContext.Default.TimerInstanceArray,
+            notices.Add);
+        Task pending = Task.CompletedTask;
         try
         {
             using (var fileLock = new FileStream(path + ".tmp", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             {
-                storage.Save([]);
-                await Assert.ThrowsAsync<IOException>(() => Pending().WaitAsync(TestTimeout));
+                pending = storage.Save([]);
+                await Assert.ThrowsAsync<IOException>(() => pending.WaitAsync(TestTimeout));
+                pending = storage.Save([]);
+                await Assert.ThrowsAsync<IOException>(() => pending.WaitAsync(TestTimeout));
+                Assert.Equal(["timers.json"], notices);
             }
 
             var timer = new TimerInstance { Name = "Recovered", Duration = TimeSpan.FromMinutes(5) };
-            storage.Save([timer]);
-            await Pending().WaitAsync(TestTimeout);
+            pending = storage.Save([timer]);
+            await pending.WaitAsync(TestTimeout);
             var restored = await Task.Run(storage.Load).WaitAsync(TestTimeout);
             Assert.Equal(timer.Id, Assert.Single(restored).Id);
         }
         finally
         {
-            if (!Pending().IsCompleted)
+            if (!pending.IsCompleted)
             {
                 // Unblock a regressed implementation so test cleanup cannot hang.
                 var mutex = (SemaphoreSlim)typeof(JsonStorageService<TimerInstance>)
                     .GetField("_mutex", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(storage)!;
                 mutex.Release();
-                await Pending().WaitAsync(TestTimeout);
+                await pending.WaitAsync(TestTimeout);
             }
 
             try
@@ -170,6 +195,40 @@ public sealed class StorageTests : IDisposable
             {
             }
         }
+    }
+
+    [Fact]
+    public async Task FirstSuccessfulSaveAfterRecoveryPreservesTheGoodBackup()
+    {
+        var original = new TimerInstance { Name = "Original", Duration = TimeSpan.FromMinutes(5) };
+        var added = new TimerInstance { Name = "Added", Duration = TimeSpan.FromMinutes(10) };
+        using (var seed = new TimerStorage(this._directory))
+        {
+            await seed.SaveTimers([original]);
+        }
+
+        var path = Path.Combine(this._directory, "timers.json");
+        var backup = path + ".bak";
+        File.Move(path, backup);
+        var goodBackup = File.ReadAllBytes(backup);
+        File.WriteAllText(path, "{broken");
+
+        using var store = new TimerStorage(this._directory);
+        Assert.Equal(original.Id, Assert.Single(store.LoadTimers()).Id);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => store.SaveTimers([original, added]));
+        }
+
+        await store.SaveTimers([original, added]);
+        Assert.Equal(goodBackup, File.ReadAllBytes(backup));
+        var repairedPrimary = File.ReadAllBytes(path);
+
+        await store.SaveTimers([added]);
+        Assert.Equal(repairedPrimary, File.ReadAllBytes(backup));
+        File.Delete(path);
+        using var reopened = new TimerStorage(this._directory);
+        Assert.Equal([original.Id, added.Id], reopened.LoadTimers().Select(timer => timer.Id));
     }
 
     [Theory]
@@ -300,7 +359,7 @@ public sealed class StorageTests : IDisposable
         var timer = new TimerInstance { Duration = TimeSpan.FromMinutes(1) };
         using (var seed = new TimerStorage(this._directory))
         {
-            seed.SaveTimers([timer]);
+            await seed.SaveTimers([timer]);
         }
 
         using var storage = new TimerStorage(this._directory);
@@ -333,14 +392,10 @@ public sealed class StorageTests : IDisposable
     {
         var path = Path.Combine(this._directory, "timers.json");
         var storage = new JsonStorageService<TimerInstance>(path, TimerJsonContext.Default.TimerInstanceArray);
-        var persistTask = typeof(JsonStorageService<TimerInstance>)
-            .GetField("_persistTask", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         using (var fileLock = new FileStream(path + ".tmp", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
-            storage.Save([]);
-            await Assert.ThrowsAsync<IOException>(() =>
-                ((Task)persistTask.GetValue(storage)!).WaitAsync(TestTimeout));
+            await Assert.ThrowsAsync<IOException>(() => storage.Save([]).WaitAsync(TestTimeout));
         }
 
         Assert.Throws<IOException>(storage.Dispose);

@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using JPSoftworks.TimersExtension.Commands;
@@ -15,9 +15,8 @@ internal sealed partial class TimerTemplateListItem : ListItem
 {
     internal TimerDefinition Definition { get; }
 
-    public TimerTemplateListItem(TimerDefinition template, TimerScheduler scheduler)
-        : base(new StartTimerCommand(template with { IsTemplate = false }, scheduler,
-            CommandIds.TimerTemplate(template.Id)))
+    public TimerTemplateListItem(TimerDefinition template, TimerScheduler scheduler, SettingsManager settings)
+        : base(new StartTimerCommand(template.Id, scheduler))
     {
         this.Definition = template;
         this.Title = LabelFormatter.FormatTemplateName(template);
@@ -33,7 +32,8 @@ internal sealed partial class TimerTemplateListItem : ListItem
             deleteCommand,
             Strings.Confirm_DeleteTemplate_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteTemplate_Description,
-                LabelFormatter.FormatTemplateName(template)));
+                LabelFormatter.FormatTemplateName(template)),
+            () => settings.ConfirmDeletion);
 
         this.MoreCommands =
         [

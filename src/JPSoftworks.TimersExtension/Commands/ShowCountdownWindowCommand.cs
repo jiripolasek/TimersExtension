@@ -1,40 +1,32 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using JPSoftworks.TimersExtension.Resources;
-using JPSoftworks.TimersExtension.Services;
-using JPSoftworks.TimersExtension.Views;
 
 namespace JPSoftworks.TimersExtension.Commands;
 
 internal sealed partial class ShowCountdownWindowCommand : InvokableCommand
 {
-    private readonly Func<bool> _show;
+    private readonly Guid _id;
+    private readonly Func<Guid, bool> _showWindow;
 
-    public ShowCountdownWindowCommand(TimerScheduler scheduler, Guid timerId)
-        : this(Strings.Action_ShowCountdownWindow,
-            () => CountdownWindow.TryShow(TimerServices.AlarmService.DispatcherQueue, scheduler, timerId, showInTaskbar: false))
+    private ShowCountdownWindowCommand(string name, Guid id, Func<Guid, bool> showWindow)
     {
-    }
-
-    public ShowCountdownWindowCommand(StopwatchScheduler scheduler, Guid stopwatchId)
-        : this(Strings.Action_ShowStopwatchWindow,
-            () => CountdownWindow.TryShow(TimerServices.AlarmService.DispatcherQueue, scheduler, stopwatchId, showInTaskbar: false))
-    {
-    }
-
-    private ShowCountdownWindowCommand(string name, Func<bool> show)
-    {
-        this._show = show;
+        this._id = id;
+        this._showWindow = showWindow;
         this.Name = name;
-        this.Icon = new IconInfo("\uE78B");
+        this.Icon = Icons.ShowCountdownWindow;
     }
+
+    public static ShowCountdownWindowCommand ForTimer(Guid id, Func<Guid, bool> showWindow) =>
+        new(Strings.Action_ShowCountdownWindow, id, showWindow);
+
+    public static ShowCountdownWindowCommand ForStopwatch(Guid id, Func<Guid, bool> showWindow) =>
+        new(Strings.Action_ShowStopwatchWindow, id, showWindow);
 
     public override CommandResult Invoke() =>
-        this._show()
-            ? CommandResult.Dismiss()
-            : CommandResult.KeepOpen();
+        this._showWindow(this._id) ? CommandResult.Dismiss() : CommandResult.KeepOpen();
 }

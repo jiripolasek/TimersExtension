@@ -1430,6 +1430,15 @@ namespace JPSoftworks.TimersExtension.Resources {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to Could not save changes to {0}. They are available in this session.
+        /// </summary>
+        internal static string Storage_SaveFailedMessage {
+            get {
+                return ResourceManager.GetString("Storage.SaveFailedMessage", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Fastest.
         /// </summary>
         internal static string Stopwatch_Fastest {

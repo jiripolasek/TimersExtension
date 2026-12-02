@@ -1,12 +1,12 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Threading.Tasks;
 using Windows.Graphics.Imaging;
-using JPSoftworks.TimersExtension.Services;
+using JPSoftworks.TimersExtension.Pages;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 
 namespace JPSoftworks.TimersExtension.Tests;

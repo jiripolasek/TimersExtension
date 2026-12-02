@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -11,29 +11,30 @@ using JPSoftworks.TimersExtension.Services;
 
 namespace JPSoftworks.TimersExtension.Models;
 
-public sealed partial class TimerInstance : INotifyPropertyChanged
+public sealed partial class TimerInstance : IReadOnlyTimer
 {
     public event PropertyChangedEventHandler? PropertyChanged;
-    private string _name = string.Empty;
-    private TimeSpan _duration;
+    private readonly string _name = string.Empty;
+    private readonly TimeSpan _duration;
+    private readonly bool _isTemplate;
+    private DateTimeOffset? _capturedAt;
     private DateTimeOffset? _startedAt;
     private DateTimeOffset? _pausedAt;
     private TimeSpan _elapsedBeforePause;
     private TimerState _state = TimerState.Pending;
-    private bool _isTemplate;
 
-    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid Id { get; init; } = Guid.NewGuid();
 
     public string Name
     {
         get => this._name;
-        set => this.SetProperty(ref this._name, value);
+        init => this.SetProperty(ref this._name, value);
     }
 
     public TimeSpan Duration
     {
         get => this._duration;
-        set
+        init
         {
             if (this.SetProperty(ref this._duration, value))
             {
@@ -44,7 +45,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
 
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    internal TimeSpan? SnoozeDuration { get; set; }
+    public TimeSpan? SnoozeDuration { get; internal set; }
 
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -52,16 +53,18 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
 
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    internal string? AlarmSoundId { get; set; }
+    public string? AlarmSoundId { get; internal set; }
 
-    internal TimeSpan CountdownDuration => this.RunDuration ?? this.SnoozeDuration ?? this.Duration;
+    [JsonIgnore]
+    public TimeSpan CountdownDuration => this.RunDuration ?? this.SnoozeDuration ?? this.Duration;
 
-    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
 
+    [JsonInclude]
     public DateTimeOffset? StartedAt
     {
         get => this._startedAt;
-        set
+        internal set
         {
             if (this.SetProperty(ref this._startedAt, value))
             {
@@ -71,16 +74,18 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
+    [JsonInclude]
     public DateTimeOffset? PausedAt
     {
         get => this._pausedAt;
-        set => this.SetProperty(ref this._pausedAt, value);
+        internal set => this.SetProperty(ref this._pausedAt, value);
     }
 
+    [JsonInclude]
     public TimeSpan ElapsedBeforePause
     {
         get => this._elapsedBeforePause;
-        set
+        internal set
         {
             if (this.SetProperty(ref this._elapsedBeforePause, value))
             {
@@ -90,10 +95,11 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
+    [JsonInclude]
     public TimerState State
     {
         get => this._state;
-        set
+        internal set
         {
             if (this.SetProperty(ref this._state, value))
             {
@@ -106,7 +112,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
     public bool IsTemplate
     {
         get => this._isTemplate;
-        set => this.SetProperty(ref this._isTemplate, value);
+        init => this.SetProperty(ref this._isTemplate, value);
     }
 
     public DateTimeOffset? ExpectedEnd
@@ -144,7 +150,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
                 return this.Duration;
             }
 
-            var now = DateTimeOffset.UtcNow;
+            var now = this._capturedAt ?? DateTimeOffset.UtcNow;
             var elapsed = this.State switch
             {
                 TimerState.Running when this.StartedAt is { } started => now - started + this.ElapsedBeforePause,
@@ -163,12 +169,12 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
     }
 
     // Helper to trigger logic dependent on time passing
-    public void NotifyTimeChanged()
+    internal void NotifyTimeChanged()
     {
         this.OnPropertyChanged(nameof(this.Remaining));
     }
 
-    public void TransitionToPaused(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
+    internal void TransitionToPaused(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
         this.TransitionToPaused(pausedAt, elapsedBeforePause, true);
 
     internal void TransitionToPaused(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause, bool notify)
@@ -182,7 +188,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
-    public void TransitionToRunning(DateTimeOffset startedAt) => this.TransitionToRunning(startedAt, true);
+    internal void TransitionToRunning(DateTimeOffset startedAt) => this.TransitionToRunning(startedAt, true);
 
     internal void TransitionToRunning(DateTimeOffset startedAt, bool notify)
     {
@@ -195,7 +201,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
-    public void TransitionToRestarted(DateTimeOffset startedAt) => this.TransitionToRestarted(startedAt, true);
+    internal void TransitionToRestarted(DateTimeOffset startedAt) => this.TransitionToRestarted(startedAt, true);
 
     internal void TransitionToRestarted(DateTimeOffset startedAt, bool notify, TimeSpan? snoozeDuration = null)
     {
@@ -211,7 +217,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
-    public void TransitionToCancelled(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
+    internal void TransitionToCancelled(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
         this.TransitionToCancelled(pausedAt, elapsedBeforePause, true);
 
     internal void TransitionToCancelled(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause, bool notify)
@@ -225,7 +231,7 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
-    public void TransitionToFinished(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
+    internal void TransitionToFinished(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause) =>
         this.TransitionToFinished(pausedAt, elapsedBeforePause, true);
 
     internal void TransitionToFinished(DateTimeOffset pausedAt, TimeSpan elapsedBeforePause, bool notify)
@@ -239,8 +245,9 @@ public sealed partial class TimerInstance : INotifyPropertyChanged
         }
     }
 
-    internal TimerInstance CreatePersistenceSnapshot() => new()
+    internal TimerInstance CreateSnapshot(DateTimeOffset? capturedAt = null) => new()
     {
+        _capturedAt = capturedAt ?? DateTimeOffset.UtcNow,
         Id = this.Id,
         Name = this._name,
         Duration = this._duration,

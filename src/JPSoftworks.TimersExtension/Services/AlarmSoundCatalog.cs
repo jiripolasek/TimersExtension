@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.IO;
@@ -9,13 +9,30 @@ using JPSoftworks.TimersExtension.Resources;
 
 namespace JPSoftworks.TimersExtension.Services;
 
-internal sealed record AlarmSoundDefinition(string Id, Func<string> GetDisplayName, string? FileName)
+internal sealed record AlarmSoundDefinition
 {
     public string DisplayName => this.GetDisplayName();
 
     public bool IsSilent => this.FileName is null;
 
     public string? Uri => this.FileName is null ? null : AlarmSoundCatalog.GetSoundUri(this.FileName);
+    public string Id { get; init; }
+    public Func<string> GetDisplayName { get; init; }
+    public string? FileName { get; init; }
+
+    public AlarmSoundDefinition(string Id, Func<string> GetDisplayName, string? FileName)
+    {
+        this.Id = Id;
+        this.GetDisplayName = GetDisplayName;
+        this.FileName = FileName;
+    }
+
+    public void Deconstruct(out string Id, out Func<string> GetDisplayName, out string? FileName)
+    {
+        Id = this.Id;
+        GetDisplayName = this.GetDisplayName;
+        FileName = this.FileName;
+    }
 }
 
 internal static class AlarmSoundCatalog

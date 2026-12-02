@@ -6,6 +6,7 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "ok": { "type": "boolean" },
+    "savePending": { "const": true },
     "timer": { "$ref": "#/$defs/timer" },
     "timers": {
       "type": "array",
@@ -53,7 +54,8 @@
           { "required": ["stopwatch"] },
           { "required": ["stopwatches"] },
           { "required": ["templates"] },
-          { "required": ["dismissedTimerId"] }
+          { "required": ["dismissedTimerId"] },
+          { "required": ["savePending"] }
         ]
       }
     }
@@ -124,9 +126,9 @@
       "properties": {
         "code": {
           "enum": [
-            "host_unavailable", "request_unconfirmed", "invalid_arguments", "invalid_timer", "timer_not_found",
-            "stopwatch_not_found", "template_not_found", "invalid_state", "no_alarm", "timer_stopped", "ambiguous_id",
-            "wait_timeout", "wait_canceled"
+            "host_unavailable", "internal_error", "storage_read_only", "storage_error", "request_unconfirmed",
+            "invalid_arguments", "invalid_timer", "timer_not_found", "stopwatch_not_found", "template_not_found",
+            "invalid_state", "no_alarm", "timer_stopped", "ambiguous_id", "wait_timeout", "wait_canceled"
           ]
         },
         "message": { "type": "string" }

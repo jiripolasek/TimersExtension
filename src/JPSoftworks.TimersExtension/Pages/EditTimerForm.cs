@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -222,9 +222,14 @@ internal sealed partial class EditTimerForm : FormContent
     }
 }
 
-internal sealed class TimerSubmittedEventArgs(TimerDefinition definition) : EventArgs
+internal sealed class TimerSubmittedEventArgs : EventArgs
 {
-    public TimerDefinition Definition { get; } = definition;
+    public TimerDefinition Definition { get; }
 
     public ICommandResult Result { get; set; } = CommandResult.GoBack();
+
+    public TimerSubmittedEventArgs(TimerDefinition definition)
+    {
+        this.Definition = definition;
+    }
 }

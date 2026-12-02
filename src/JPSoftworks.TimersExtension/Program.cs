@@ -1,8 +1,12 @@
-// Copyright (c) Microsoft Corporation
-// The Microsoft Corporation licenses this file to you under the MIT license.
-// See the LICENSE file in the project root for more information.
+// ------------------------------------------------------------
+//
+// Copyright (c) Jiří Polášek. All rights reserved.
+//
+// ------------------------------------------------------------
 
 using System.Globalization;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using JPSoftworks.CommandPalette.Extensions.Toolkit;
 using JPSoftworks.TimersExtension.Resources;
@@ -18,38 +22,64 @@ internal static class Program
     public static async Task Main(string[] args)
     {
         Strings.Culture = ResourceCulture.Resolve(CultureInfo.CurrentUICulture);
-        var host = ExtensionHostRunner.CreateBuilder(args,
-                new ExtensionHostRunnerParameters
-                {
-                    PublisherMoniker = "JPSoftworks",
-                    ProductMoniker = "TimersExtension",
-                    EnableEfficiencyMode = false
-                })
-            .AddHostedExtensionFactory(context => new TimersExtension(context.ExtensionDisposedEvent));
 
-        if (Array.IndexOf(args, "-RegisterProcessAsComServer") < 0)
+        var parameters = new ExtensionHostRunnerParameters
         {
-            await host.RunAsync();
-            return;
-        }
+            PublisherMoniker = "JPSoftworks",
+            ProductMoniker = "TimersExtension",
+            EnableEfficiencyMode = false, // never enable for Timers, throttles
+        };
 
-        var notifications = new ComServer();
+        var defaults = ExtensionHostConfiguration.Resolve(args, parameters);
+        var dataDirectory = Path.GetDirectoryName(defaults.LogFilePath)!;
+        var logDirectory = TimerDataMigration.PrepareLogDirectory(dataDirectory);
+        var configuration = new ExtensionHostConfiguration(
+            args,
+            parameters with { IsDebug = defaults.IsDebug },
+            Path.Combine(logDirectory, Path.GetFileName(defaults.LogFilePath)));
+
+        using var services = new ExtensionServiceContainer(() => TimerDataMigration.Prepare(dataDirectory));
+        var host = ExtensionHostRunner.CreateBuilder(configuration)
+            .AddHostedExtensionFactory(context => CreateExtension(context.ExtensionDisposedEvent, services));
+
+        var notifications = Array.IndexOf(args, "-RegisterProcessAsComServer") >= 0 ? new ComServer() : null;
         try
         {
             // The host resumes all registered COM classes once the timer services are ready.
-            notifications.RegisterClass<AlarmNotificationActivator, INotificationActivationCallback>();
+            notifications?.RegisterClass<AlarmNotificationActivator, INotificationActivationCallback>(() =>
+                new AlarmNotificationActivator(services.GetAlarmServiceForActivation));
             await host.RunAsync();
         }
         finally
         {
-            try
-            {
-                notifications.UnsafeDispose();
-            }
-            finally
-            {
-                TimerServices.Dispose();
-            }
+            notifications?.UnsafeDispose();
         }
+    }
+
+    internal static TimersExtension CreateExtension(ManualResetEvent disposedEvent, ExtensionServiceContainer services)
+    {
+        var settings = services.Settings;
+        var storage = services.Storage;
+        var timers = services.Scheduler;
+        var stopwatches = services.StopwatchScheduler;
+        storage.InitializeStarterTemplates();
+        timers.Initialize();
+        stopwatches.Initialize();
+        if (storage.IsReadOnly || services.StopwatchStorage.IsReadOnly)
+        {
+            var message = storage.TimersAreReadOnly
+                ? Strings.Storage_ReadOnlyTimersMessage
+                : Strings.Storage_ReadOnlyMessage;
+            NotificationQueue.InvokeSafely(() => AlarmService.ShowNotice(Strings.Storage_ReadOnlyTitle, message));
+        }
+
+        services.StartCli();
+        var provider = new TimersExtensionCommandsProvider(
+            timers,
+            stopwatches,
+            services.AlarmService,
+            settings,
+            services.GetWindowDispatcher);
+        return new TimersExtension(disposedEvent, provider);
     }
 }

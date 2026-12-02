@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -14,16 +14,24 @@ namespace JPSoftworks.TimersExtension.Pages;
 
 internal sealed partial class StopwatchInstanceListItem : ListItem, IDisposable
 {
-    private readonly StopwatchInstance _stopwatch;
+    private readonly IReadOnlyStopwatch _stopwatch;
     private readonly StopwatchScheduler _scheduler;
+    private readonly SettingsManager _settings;
+    private readonly Func<Guid, bool> _showWindow;
     private bool _uiUpdatesEnabled;
     private StopwatchState _lastState;
     private string _lastName = string.Empty;
 
-    public StopwatchInstanceListItem(StopwatchInstance stopwatch, StopwatchScheduler scheduler)
+    public StopwatchInstanceListItem(
+        IReadOnlyStopwatch stopwatch,
+        StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         this._stopwatch = stopwatch;
         this._scheduler = scheduler;
+        this._settings = settings;
+        this._showWindow = showWindow;
         this._lastState = stopwatch.State;
         this._lastName = stopwatch.Name;
 
@@ -67,22 +75,22 @@ internal sealed partial class StopwatchInstanceListItem : ListItem, IDisposable
 
     private void RefreshOpenCommand()
     {
-        this.Command = new StopwatchDetailPage(this._stopwatch, this._scheduler);
+        this.Command = new StopwatchDetailPage(this._stopwatch, this._scheduler, this._settings, this._showWindow);
     }
 
     private void Stopwatch_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
-            case nameof(StopwatchInstance.Elapsed):
+            case nameof(IReadOnlyStopwatch.Elapsed):
                 this.RefreshSubtitle();
                 break;
 
-            case nameof(StopwatchInstance.State):
+            case nameof(IReadOnlyStopwatch.State):
                 this.UpdateStateRelatedProperties();
                 break;
 
-            case nameof(StopwatchInstance.Name):
+            case nameof(IReadOnlyStopwatch.Name):
                 this.UpdateTitle();
                 break;
         }
@@ -169,13 +177,15 @@ internal sealed partial class StopwatchInstanceListItem : ListItem, IDisposable
                 break;
         }
 
-        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._stopwatch.Id)));
+        commands.Add(
+            new CommandContextItem(ShowCountdownWindowCommand.ForStopwatch(this._stopwatch.Id, this._showWindow)));
         var deleteCommand = new DeleteStopwatchCommand(this._stopwatch.Id, this._scheduler);
         var confirmedDeleteCommand = new DeletionConfirmationCommand(
             deleteCommand,
             Strings.Confirm_DeleteStopwatch_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteStopwatch_Description,
-                LabelFormatter.FormatStopwatchName(this._stopwatch.Name)));
+                LabelFormatter.FormatStopwatchName(this._stopwatch.Name)),
+            () => this._settings.ConfirmDeletion);
 
         commands.Add(new CommandContextItem(confirmedDeleteCommand)
         {

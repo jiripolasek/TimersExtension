@@ -1,14 +1,18 @@
-// Copyright (c) Microsoft Corporation
-// The Microsoft Corporation licenses this file to you under the MIT license.
-// See the LICENSE file in the project root for more information.
+// ------------------------------------------------------------
+// 
+// Copyright (c) Jiří Polášek. All rights reserved.
+// 
+// ------------------------------------------------------------
 
 using System.Linq;
 using System.Threading;
+using Windows.System;
 using JPSoftworks.TimersExtension.Commands;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Pages;
 using JPSoftworks.TimersExtension.Resources;
 using JPSoftworks.TimersExtension.Services;
+using JPSoftworks.TimersExtension.Views;
 
 namespace JPSoftworks.TimersExtension;
 
@@ -22,7 +26,9 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
     private readonly ICommandItem[] _dockBands;
     private readonly IFallbackCommandItem[] _fallbackCommands;
     private readonly Dictionary<string, ICommandItem> _staticCommandItems;
-    private readonly SettingsManager _settingsManager = TimerServices.Settings;
+    private readonly SettingsManager _settingsManager;
+    private readonly Func<Guid, bool> _showTimerWindow;
+    private readonly Func<Guid, bool> _showStopwatchWindow;
     private readonly TimerScheduler _timerScheduler;
     private readonly StopwatchScheduler _stopwatchScheduler;
     private readonly AlarmService _alarmService;
@@ -42,32 +48,38 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
     private readonly CommandItem _dismissRingingTimerItem;
     private bool _disposed;
 
-    public TimersExtensionCommandsProvider()
-        : this(TimerServices.Scheduler, TimerServices.StopwatchScheduler, TimerServices.AlarmService)
-    {
-    }
-
     internal TimersExtensionCommandsProvider(
         TimerScheduler timerScheduler,
         StopwatchScheduler stopwatchScheduler,
-        AlarmService alarmService)
+        AlarmService alarmService,
+        SettingsManager settings,
+        Func<DispatcherQueue?> getWindowDispatcher)
     {
+        this._settingsManager = settings;
+        this._showTimerWindow = id =>
+            CountdownWindow.TryShow(getWindowDispatcher(), settings, timerScheduler, id, false);
+        this._showStopwatchWindow = id =>
+            CountdownWindow.TryShow(getWindowDispatcher(), settings, stopwatchScheduler, id, false);
         this._timerScheduler = timerScheduler;
         this._stopwatchScheduler = stopwatchScheduler;
         this._alarmService = alarmService;
         this._notifications = new NotificationQueue(this._notificationGate);
         this.Id = CommandIds.Provider;
         this.DisplayName = Strings.Provider_DisplayName;
-        this.Icon = IconHelpers.FromRelativePath("Assets\\StoreLogo.png");
+        this.Icon = Icons.ExtensionLogo;
         this.Settings = this._settingsManager.Settings;
 
         this._repeatLastTimerCommand = new RepeatLastTimerCommand(this._timerScheduler);
-        this._timersPage = new TimersIndexPage(this._timerScheduler, this._alarmService, this._repeatLastTimerCommand);
-        this._stopwatchesPage = new StopwatchIndexPage(this._stopwatchScheduler);
-        this._timerDockPage = new TimerDockPage(this._timerScheduler);
-        this._stopwatchDockPage = new StopwatchDockPage(this._stopwatchScheduler);
-        this._activeTimersDockPage = new TimerDockPage(this._timerScheduler, showActive: true);
-        this._activeStopwatchesDockPage = new StopwatchDockPage(this._stopwatchScheduler, showActive: true);
+        this._timersPage = new TimersIndexPage(this._timerScheduler, this._alarmService, this._repeatLastTimerCommand,
+            settings, this._showTimerWindow);
+        this._stopwatchesPage = new StopwatchIndexPage(this._stopwatchScheduler, settings, this._showStopwatchWindow);
+        this._timerDockPage = new TimerDockPage(this._timerScheduler, settings, this._showTimerWindow);
+        this._stopwatchDockPage = new StopwatchDockPage(this._stopwatchScheduler, settings, this._showStopwatchWindow);
+        this._activeTimersDockPage = new TimerDockPage(this._timerScheduler, settings, this._showTimerWindow,
+            showActive: true);
+        this._activeStopwatchesDockPage = new StopwatchDockPage(this._stopwatchScheduler, settings,
+            this._showStopwatchWindow,
+            showActive: true);
         this._allTimersDockPage = new DockAccessPage(
             CommandIds.AllTimersDockBand,
             Strings.Dock_AllTimers_Title,
@@ -219,7 +231,7 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
             var timer = this._timerScheduler.TryGetTimer(timerId);
             if (timer is not null)
             {
-                return new TimerDetailPage(timer, this._timerScheduler);
+                return new TimerDetailPage(timer, this._timerScheduler, this._settingsManager, this._showTimerWindow);
             }
         }
 
@@ -228,7 +240,8 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
             var stopwatch = this._stopwatchScheduler.TryGetStopwatch(stopwatchId);
             if (stopwatch is not null)
             {
-                return new StopwatchDetailPage(stopwatch, this._stopwatchScheduler);
+                return new StopwatchDetailPage(stopwatch, this._stopwatchScheduler, this._settingsManager,
+                    this._showStopwatchWindow);
             }
         }
 
@@ -274,13 +287,17 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
         if (CommandIds.TryGetTimerDetailLinkId(id, out var timerId)
             && this._timerScheduler.TryGetTimer(timerId) is { } timer)
         {
-            return new TimerDetailPage(timer, this._timerScheduler) { Id = CommandIds.TimerDetailLink(timerId) };
+            return new TimerDetailPage(timer, this._timerScheduler, this._settingsManager, this._showTimerWindow)
+            {
+                Id = CommandIds.TimerDetailLink(timerId)
+            };
         }
 
         if (CommandIds.TryGetStopwatchDetailLinkId(id, out var stopwatchId)
             && this._stopwatchScheduler.TryGetStopwatch(stopwatchId) is { } stopwatch)
         {
-            return new StopwatchDetailPage(stopwatch, this._stopwatchScheduler) { Id = CommandIds.StopwatchDetailLink(stopwatchId) };
+            return new StopwatchDetailPage(stopwatch, this._stopwatchScheduler, this._settingsManager,
+                this._showStopwatchWindow) { Id = CommandIds.StopwatchDetailLink(stopwatchId) };
         }
 
         return null;
@@ -291,7 +308,7 @@ public partial class TimersExtensionCommandsProvider : CommandProvider
         var name = string.IsNullOrWhiteSpace(template.Name)
             ? LabelFormatter.FormatTemplateDuration(template.Duration)
             : template.Name.Trim();
-        var command = new StartTimerCommand(template.Id, this._timerScheduler);
+        var command = new StartTimerCommand(template.Id, this._timerScheduler, true);
         return new CommandItem(command)
         {
             Title = ResourceFormatter.Format(Strings.Action_StartNamedTimerTemplateFormat, name),

@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Collections.Generic;
@@ -65,7 +65,8 @@ public sealed class LocalizationCoverageTests
 
         Assert.Equal(runtimePaths.Keys.Order(StringComparer.OrdinalIgnoreCase),
             packagePaths.Keys.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
-        Assert.All(runtimePaths.Keys, locale => Assert.Contains(locale, TargetLocales, StringComparer.OrdinalIgnoreCase));
+        Assert.All(runtimePaths.Keys,
+            locale => Assert.Contains(locale, TargetLocales, StringComparer.OrdinalIgnoreCase));
 
         var manifest = XElement.Load(Path.Combine(packageDirectory, "Package.appxmanifest"));
         var manifestKeys = manifest.Descendants().Attributes().Select(attribute => attribute.Value)
@@ -82,19 +83,20 @@ public sealed class LocalizationCoverageTests
             Assert.Equal(runtime["Provider.DisplayName"], package["ProviderDisplayName"]);
 
             var culture = locale == DefaultLocale ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo(locale);
-            var resourceSet = Strings.ResourceManager.GetResourceSet(culture, createIfNotExists: true, tryParents: false);
+            var resourceSet = Strings.ResourceManager.GetResourceSet(culture, true, false);
             Assert.NotNull(resourceSet);
             foreach (var (key, value) in neutral)
             {
                 var translation = runtime[key];
-                Assert.Equal(translation.ReplaceLineEndings("\n"), resourceSet.GetString(key)?.ReplaceLineEndings("\n"));
+                Assert.Equal(translation.ReplaceLineEndings("\n"),
+                    resourceSet.GetString(key)?.ReplaceLineEndings("\n"));
                 if (!key.StartsWith("Parsing.", StringComparison.Ordinal) && value.Contains('{'))
                 {
                     var argumentCount = CompositeFormat.Parse(value).MinimumArgumentCount;
                     try
                     {
                         Assert.True(ReadFormatArguments(value, argumentCount)
-                            .SetEquals(ReadFormatArguments(translation, argumentCount)),
+                                .SetEquals(ReadFormatArguments(translation, argumentCount)),
                             $"{locale} {key} must preserve its format arguments and specifiers.");
                     }
                     catch (FormatException ex)
@@ -139,7 +141,7 @@ public sealed class LocalizationCoverageTests
         var resolved = ResourceCulture.Resolve(requested);
         Assert.Equal("fr-FR", resolved.Name);
 
-        var catalog = Strings.ResourceManager.GetResourceSet(resolved, createIfNotExists: true, tryParents: false);
+        var catalog = Strings.ResourceManager.GetResourceSet(resolved, true, false);
         var neutral = Strings.ResourceManager.GetResourceSet(CultureInfo.InvariantCulture, true, false);
         Assert.NotNull(catalog);
         Assert.NotSame(neutral, catalog);
@@ -150,7 +152,9 @@ public sealed class LocalizationCoverageTests
 
     [Theory]
     [MemberData(nameof(UiAndRegionalCultures))]
-    public void TimerQueriesRespectRegionalNumbersAndClockWithEnglishFallbackCommands(string uiLocale, string regionalLocale)
+    public void TimerQueriesRespectRegionalNumbersAndClockWithEnglishFallbackCommands(
+        string uiLocale,
+        string regionalLocale)
     {
         var originalCulture = CultureInfo.CurrentCulture;
         var originalUICulture = CultureInfo.CurrentUICulture;
@@ -187,12 +191,17 @@ public sealed class LocalizationCoverageTests
             entry =>
             {
                 var value = (string?)entry.Element("value");
-                Assert.False(string.IsNullOrWhiteSpace(value), $"{path} has an empty entry for {entry.Attribute("name")}.");
+                Assert.False(string.IsNullOrWhiteSpace(value),
+                    $"{path} has an empty entry for {entry.Attribute("name")}.");
                 return value;
             },
             StringComparer.Ordinal);
 
-    private static void AssertKeys(string locale, string catalog, IEnumerable<string> expected, IEnumerable<string> actual)
+    private static void AssertKeys(
+        string locale,
+        string catalog,
+        IEnumerable<string> expected,
+        IEnumerable<string> actual)
     {
         var missing = expected.Except(actual, StringComparer.Ordinal).ToArray();
         var unexpected = actual.Except(expected, StringComparer.Ordinal).ToArray();

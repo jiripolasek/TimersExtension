@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using JPSoftworks.TimersExtension.Models;
@@ -28,7 +28,7 @@ internal sealed partial class RepeatLastTimerCommand : InvokableCommand
         this.Icon = Icons.RepeatTimer;
     }
 
-    private TimerInstance? GetTarget()
+    private IReadOnlyTimer? GetTarget()
     {
         if (this._timerId is { } id)
         {

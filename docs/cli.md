@@ -43,6 +43,8 @@ cmdpal-timers template
 
 Human-readable lists show the shortest unique ID prefix for each row, with a minimum of four hexadecimal characters. Prefix lookup includes history and other pages of the requested item type. Prefixes are case-insensitive and hyphens are optional. Adding an item can make a previously unique prefix ambiguous. Use the full `id` from JSON in scripts.
 
+Redirected plain text uses the console's output encoding. Use `--json` for UTF-8 output that preserves names in any language.
+
 Timer queries and names accept up to 512 characters. In PowerShell, quote a query or name as a single argument. Add `--json` before the command or after its arguments for machine output. Place it before the command if the name itself is `--json`.
 
 Use `--sound silent` for a notification without audio, or `--sound default` to follow the extension setting. The built-in sound IDs are `aurora`, `gentle-chime`, `bright-bell`, `digital-pulse`, `urgent-alert`, and `classic-chimes`.
@@ -82,7 +84,8 @@ On success, countdown commands other than `timer list` and `timer dismiss` retur
 - `alarmSound` identifies the selected sound or `default` when the timer follows the extension setting.
 - `alarmPending` is true when the timer is finished and the running extension is still tracking the alarm. This includes silent alarms.
 - `snoozed` is true during a running or paused snooze.
-- A successful mutation confirms that the host accepted the change. Timers saves it through the app's normal persistence path.
+
+A successful mutation confirms that the host applied the change. If the disk write is still pending, the CLI exits with code 0 and includes `"savePending": true` in JSON or prints a notice to stderr in text mode. The extension reports a later save failure. Use the returned ID to check the item. Retrying `start` creates another timer.
 
 `timer list` returns `timers`, an array of the same snapshots. An empty page is a success with `"timers": []`. If the response includes `nextOffset`, pass that value to the next call with the same filter and limit. Each page reads live data. Concurrent changes can shift the page boundaries.
 
@@ -98,9 +101,12 @@ On failure, the response contains `error.code` and `error.message`. Branch on th
 | --- | --- | --- |
 | 0 | | The command succeeded. |
 | 1 | `host_unavailable` | The CLI could not connect to the running extension. |
+| 1 | `internal_error` | The host encountered an unexpected error while handling the command. Check the item's status before retrying a change, since the host may already have applied it. |
+| 1 | `storage_read_only` | The CLI rejected the change before applying it because the affected store is read-only for this session. Restart Command Palette once the file is accessible, then retry. |
+| 1 | `storage_error` | The change took effect in the running extension. Saving it to disk failed. Check its status before retrying. |
 | 1 | `request_unconfirmed` | The CLI did not receive a usable response. Inspect the timer list or status before retrying a change, since the host may have applied it. Every accepted `start` creates a new timer. |
 | 2 | `invalid_arguments` | The command, arguments, or timer ID have an invalid format. |
-| 2 | `invalid_timer` | The host could not interpret the timer query or the duration was out of range. |
+| 2 | `invalid_timer` | The host rejected the timer query, duration, or name. |
 | 3 | `timer_not_found`, `stopwatch_not_found`, `template_not_found` | No item of the requested type matches the ID or prefix. |
 | 4 | `invalid_state` | The item's current state does not permit the requested operation. |
 | 4 | `no_alarm` | There is no pending alarm, or the specified timer has none. |

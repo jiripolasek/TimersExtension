@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using JPSoftworks.TimersExtension.Models;
@@ -22,7 +22,7 @@ internal sealed partial class AddTimerTimeCommand : InvokableCommand
         this._extra = TimeSpan.FromMinutes(minutes);
         this._scheduler = scheduler;
         this.Name = ResourceFormatter.Format(Strings.Action_AddMinutesFormat, minutes);
-        this.Icon = new IconInfo("\uE710");
+        this.Icon = Icons.AddTimerTime;
     }
 
     public static IContextItem[] CreateMenuGroup(Guid id, TimerState state, TimerScheduler scheduler)

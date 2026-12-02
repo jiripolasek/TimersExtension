@@ -1,13 +1,14 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Serialization;
 
@@ -24,19 +25,19 @@ public sealed partial class TimerStorage : IDisposable
     internal bool TimersAreReadOnly => this._timersStorage.IsReadOnly;
     internal bool IsReadOnly => this.TimersAreReadOnly || this._templatesStorage.IsReadOnly;
 
-    public TimerStorage(string baseDirectory)
+    public TimerStorage(string baseDirectory, Action<string>? onSaveFailed = null)
     {
         this._baseDirectory = baseDirectory;
         this._timersStorage = new JsonStorageService<TimerInstance>(
             Path.Combine(baseDirectory, "timers.json"),
-            TimerJsonContext.Default.TimerInstanceArray);
+            TimerJsonContext.Default.TimerInstanceArray, onSaveFailed);
 
         this._templatesStorage = new JsonStorageService<TimerDefinition>(
             Path.Combine(baseDirectory, TemplatesFileName),
-            TimerJsonContext.Default.TimerDefinitionArray);
+            TimerJsonContext.Default.TimerDefinitionArray, onSaveFailed);
     }
 
-    internal void InitializeStarterTemplates(string settingsPath)
+    internal void InitializeStarterTemplates()
     {
         if (this.IsReadOnly)
         {
@@ -47,7 +48,7 @@ public sealed partial class TimerStorage : IDisposable
         try
         {
             // An empty templates file is saved when the last template is deleted.
-            if (File.Exists(settingsPath) || Directory.EnumerateFileSystemEntries(this._baseDirectory, "*.json*").Any())
+            if (Directory.EnumerateFileSystemEntries(this._baseDirectory, "*.json*").Any())
             {
                 return;
             }
@@ -89,8 +90,8 @@ public sealed partial class TimerStorage : IDisposable
     public IReadOnlyList<TimerInstance> LoadTimers() => this._timersStorage.Load();
     public IReadOnlyList<TimerDefinition> LoadTemplates() => this._templatesStorage.Load();
 
-    public void SaveTimers(IReadOnlyList<TimerInstance> timers) => this._timersStorage.Save(timers);
-    public void SaveTemplates(IReadOnlyList<TimerDefinition> templates) => this._templatesStorage.Save(templates);
+    public Task SaveTimers(IReadOnlyList<TimerInstance> timers) => this._timersStorage.Save(timers);
+    public Task SaveTemplates(IReadOnlyList<TimerDefinition> templates) => this._templatesStorage.Save(templates);
 
     public void Dispose()
     {
