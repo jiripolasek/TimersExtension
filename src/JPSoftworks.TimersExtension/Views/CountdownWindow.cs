@@ -1,10 +1,9 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
@@ -18,7 +17,7 @@ using JPSoftworks.TimersExtension.Services;
 
 namespace JPSoftworks.TimersExtension.Views;
 
-internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher, bool showInTaskbar)
+internal sealed unsafe partial class CountdownWindow
 {
     private const string WindowClassName = "JPSoftworks.TimersExtension.Countdown";
     private const uint InitialWindowStyle = 0x00CF0000; // WS_OVERLAPPEDWINDOW
@@ -36,7 +35,9 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
     [ThreadStatic]
     private static Dictionary<nint, CountdownWindow>? _windowsByHandle;
 
-    private readonly SettingsManager _settings = TimerServices.Settings;
+    private readonly SettingsManager _settings;
+    private readonly DispatcherQueue _dispatcher;
+    private readonly bool _showInTaskbar;
     private nint _handle;
     private nint _hiddenOwner;
     private nint _name;
@@ -69,42 +70,69 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
     private int _progressPixels;
     private int _refreshQueued;
 
-    public static bool TryShow(DispatcherQueue dispatcher, TimerScheduler scheduler, Guid timerId, bool showInTaskbar = true)
+    private CountdownWindow(DispatcherQueue dispatcher, SettingsManager settings, bool showInTaskbar)
     {
-        return scheduler.TryGetTimer(timerId) is not null && dispatcher.TryEnqueue(() =>
+        this._dispatcher = dispatcher;
+        this._settings = settings;
+        this._showInTaskbar = showInTaskbar;
+    }
+
+    public static bool TryShow(
+        DispatcherQueue? dispatcher,
+        SettingsManager settings,
+        TimerScheduler scheduler,
+        Guid timerId,
+        bool showInTaskbar = true)
+    {
+        return dispatcher is not null && scheduler.TryGetTimer(timerId) is not null && dispatcher.TryEnqueue(() =>
         {
             if (scheduler.TryGetTimer(timerId) is { } timer)
             {
-                NotificationQueue.InvokeSafely(() => GetOrCreateWindow(dispatcher, timer, showInTaskbar)
+                NotificationQueue.InvokeSafely(() => GetOrCreateWindow(dispatcher, settings, timer, showInTaskbar)
                     .Show(timer, scheduler, null, Strings.Window_CountdownTitle));
             }
         });
     }
 
-    public static bool TryShow(DispatcherQueue dispatcher, StopwatchScheduler scheduler, Guid stopwatchId, bool showInTaskbar = true)
+    public static bool TryShow(
+        DispatcherQueue? dispatcher,
+        SettingsManager settings,
+        StopwatchScheduler scheduler,
+        Guid stopwatchId,
+        bool showInTaskbar = true)
     {
-        return scheduler.TryGetStopwatch(stopwatchId) is not null && dispatcher.TryEnqueue(() =>
-        {
-            if (scheduler.TryGetStopwatch(stopwatchId) is { } stopwatch)
-            {
-                NotificationQueue.InvokeSafely(() => GetOrCreateWindow(dispatcher, stopwatch, showInTaskbar)
-                    .Show(stopwatch, null, scheduler, Strings.Label_DefaultStopwatchName));
-            }
-        });
+        return dispatcher is not null && scheduler.TryGetStopwatch(stopwatchId) is not null &&
+               dispatcher.TryEnqueue(() =>
+               {
+                   if (scheduler.TryGetStopwatch(stopwatchId) is { } stopwatch)
+                   {
+                       NotificationQueue.InvokeSafely(() =>
+                           GetOrCreateWindow(dispatcher, settings, stopwatch, showInTaskbar)
+                               .Show(stopwatch, null, scheduler, Strings.Label_DefaultStopwatchName));
+                   }
+               });
     }
 
-    private static CountdownWindow GetOrCreateWindow(DispatcherQueue dispatcher, INotifyPropertyChanged selection, bool showInTaskbar) =>
+    private static CountdownWindow GetOrCreateWindow(
+        DispatcherQueue dispatcher,
+        SettingsManager settings,
+        INotifyPropertyChanged selection,
+        bool showInTaskbar) =>
         _windowsByHandle?.Values.FirstOrDefault(window => ReferenceEquals(window._selection, selection))
-        ?? new CountdownWindow(dispatcher, showInTaskbar);
+        ?? new CountdownWindow(dispatcher, settings, showInTaskbar);
 
     private static CountdownWindow? FromHandle(nint handle) => _windowsByHandle?.GetValueOrDefault(handle);
 
-    private void Show(INotifyPropertyChanged selection, TimerScheduler? timers, StopwatchScheduler? stopwatches, string caption)
+    private void Show(
+        INotifyPropertyChanged selection,
+        TimerScheduler? timers,
+        StopwatchScheduler? stopwatches,
+        string caption)
     {
         if (this._handle == 0)
         {
             var instance = WindowClass.Value;
-            if (!showInTaskbar)
+            if (!this._showInTaskbar)
             {
                 // Windows omits an owned window from the taskbar.
                 this._hiddenOwner = CreateWindowEx(0, "STATIC", string.Empty, 0x80000000, // WS_POPUP
@@ -116,7 +144,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
             }
 
             // Create with the standard style so Windows can choose the initial position and create its system menu.
-            var extendedStyle = showInTaskbar ? 0x00040000u : 0; // WS_EX_APPWINDOW
+            var extendedStyle = this._showInTaskbar ? 0x00040000u : 0; // WS_EX_APPWINDOW
             this._handle = CreateWindowEx(extendedStyle, WindowClassName, caption, InitialWindowStyle,
                 DefaultPosition, 0, InitialWidth, InitialHeight, this._hiddenOwner, 0, instance, 0);
             if (this._handle == 0)
@@ -134,8 +162,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
                 this._clock = this.CreateLabel();
                 this.CreateButtons();
                 CheckWindowLayout(SetWindowLong(this._handle, -16, WindowStyle)); // GWL_STYLE
-                this.UpdateTheme(initializing: true);
-                dispatcher.ShutdownStarting += this.Dispatcher_ShutdownStarting;
+                this.UpdateTheme(true);
+                this._dispatcher.ShutdownStarting += this.Dispatcher_ShutdownStarting;
                 this._settings.Settings.SettingsChanged += this.Settings_SettingsChanged;
                 this._selection = selection;
                 this._timers = timers;
@@ -177,8 +205,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
 
     private void Selection_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!this._minimized && e.PropertyName is (nameof(TimerInstance.Name) or nameof(TimerInstance.Remaining)
-            or nameof(StopwatchInstance.Elapsed) or nameof(StopwatchInstance.Laps)))
+        if (!this._minimized && e.PropertyName is nameof(IReadOnlyTimer.Name) or nameof(IReadOnlyTimer.Remaining)
+                or nameof(IReadOnlyStopwatch.Elapsed) or nameof(IReadOnlyStopwatch.Laps))
         {
             this.QueueRefresh();
         }
@@ -196,7 +224,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
 
     private void QueueRefresh()
     {
-        if (Interlocked.Exchange(ref this._refreshQueued, 1) == 0 && !dispatcher.TryEnqueue(this.DrainRefresh))
+        if (Interlocked.Exchange(ref this._refreshQueued, 1) == 0 && !this._dispatcher.TryEnqueue(this.DrainRefresh))
         {
             Volatile.Write(ref this._refreshQueued, 0);
         }
@@ -212,10 +240,10 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
     {
         switch (this._selection)
         {
-            case TimerInstance timer when this._timers?.TryGetTimer(timer.Id) == timer:
+            case IReadOnlyTimer timer when this._timers?.TryGetTimer(timer.Id) == timer:
                 this.RefreshTimer(timer);
                 break;
-            case StopwatchInstance stopwatch when this._stopwatches?.TryGetStopwatch(stopwatch.Id) == stopwatch:
+            case IReadOnlyStopwatch stopwatch when this._stopwatches?.TryGetStopwatch(stopwatch.Id) == stopwatch:
                 this.RefreshStopwatch(stopwatch);
                 break;
             case not null:
@@ -234,7 +262,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         this._stopwatches = null;
     }
 
-    private void RefreshTimer(TimerInstance timer)
+    private void RefreshTimer(IReadOnlyTimer timer)
     {
         var state = timer.State;
         var remaining = timer.Remaining;
@@ -242,7 +270,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         var seconds = Math.Clamp((long)Math.Ceiling(remaining.TotalSeconds), 0,
             TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond);
         var clock = DurationParser.FormatClock(TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond));
-        this.UpdateDisplayLabel(this._name, in this._nameBounds, LabelFormatter.FormatTimerName(timer.Name, timer.Duration),
+        this.UpdateDisplayLabel(this._name, in this._nameBounds,
+            LabelFormatter.FormatTimerName(timer.Name, timer.Duration),
             ref this._displayName);
         this.UpdateClock(clock);
         this.UpdateWindowStatus(Strings.Window_CountdownTitle, state switch
@@ -272,7 +301,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         this.UpdateControlsForClockState(state == TimerState.Running);
     }
 
-    private void RefreshStopwatch(StopwatchInstance stopwatch)
+    private void RefreshStopwatch(IReadOnlyStopwatch stopwatch)
     {
         var state = stopwatch.State;
         this.UpdateDisplayLabel(this._name, in this._nameBounds, LabelFormatter.FormatStopwatchName(stopwatch.Name),
@@ -294,12 +323,15 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
             _ => (Strings.Action_Start, ButtonAction.Start)
         };
         this.UpdatePrimaryAction(primaryLabel, primaryAction);
-        this.UpdateResetAction(state is StopwatchState.Paused or StopwatchState.Stopped ? ButtonAction.Reset : ButtonAction.None);
+        this.UpdateResetAction(state is StopwatchState.Paused or StopwatchState.Stopped
+            ? ButtonAction.Reset
+            : ButtonAction.None);
         this._actions[1] = state == StopwatchState.Running
             ? (Strings.Action_Lap, ButtonAction.Lap)
             : (Strings.Action_Reset, this._resetAction);
         this._actions[2] = (Strings.Action_Stop, state is StopwatchState.Running or StopwatchState.Paused
-            ? ButtonAction.Stop : ButtonAction.None);
+            ? ButtonAction.Stop
+            : ButtonAction.None);
         this.UpdateControlsForClockState(state == StopwatchState.Running);
     }
 
@@ -407,8 +439,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         var border = this.GetOuterBounds(0, 0);
         limits.MaxPosition = new Point
         {
-            X = work.Left - monitor.Monitor.Left + border.Left,
-            Y = work.Top - monitor.Monitor.Top + border.Top
+            X = work.Left - monitor.Monitor.Left + border.Left, Y = work.Top - monitor.Monitor.Top + border.Top
         };
         limits.MaxSize = new Point
         {
@@ -424,7 +455,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
     private void Layout()
     {
         if (this._actionsButton == 0 || IsIconic(this._handle) != 0
-            || GetClientRect(this._handle, out this._clientBounds) == 0)
+                                     || GetClientRect(this._handle, out this._clientBounds) == 0)
         {
             return;
         }
@@ -471,10 +502,14 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
 
         var bottomRow = clockBottom + gap;
         var nameWidth = Math.Max(1, width - (2 * nameInset));
-        this._nameBounds = new Rect { Left = nameInset, Top = nameTop, Right = nameInset + nameWidth, Bottom = nameTop + nameHeight };
+        this._nameBounds = new Rect
+        {
+            Left = nameInset, Top = nameTop, Right = nameInset + nameWidth, Bottom = nameTop + nameHeight
+        };
         PlaceControl(this._name, nameInset, nameTop, nameWidth, nameHeight);
 
-        this._clockBounds = new Rect { Left = inset, Top = clockTop, Right = inset + contentWidth, Bottom = clockBottom };
+        this._clockBounds
+            = new Rect { Left = inset, Top = clockTop, Right = inset + contentWidth, Bottom = clockBottom };
         this.FitClockFont(this._displayTime?.Length ?? 5);
         PlaceControl(this._clock, inset, clockTop, contentWidth, clockHeight);
 
@@ -502,7 +537,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
 
         var changed = new Rect
         {
-            Left = Math.Min(this._progressPixels, pixels), Right = Math.Max(this._progressPixels, pixels),
+            Left = Math.Min(this._progressPixels, pixels),
+            Right = Math.Max(this._progressPixels, pixels),
             Bottom = this._clientBounds.Bottom
         };
         this._progressPixels = pixels;
@@ -526,7 +562,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
     {
         var height = this._clockBounds.Bottom - this._clockBounds.Top;
         var width = this._clockBounds.Right - this._clockBounds.Left;
-        var stopwatch = this._selection is StopwatchInstance;
+        var stopwatch = this._selection is IReadOnlyStopwatch;
         var displayLength = stopwatch ? length - (StopwatchFractionLength * (1 - StopwatchFractionScale)) : length;
         var size = Math.Max(1, Math.Min(height * 4 / 5, (int)(width * 1.5f / displayLength)));
         if (size != this._clockFontSize)
@@ -580,7 +616,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
             var extended = DwmExtendFrameIntoClientArea(this._handle, in margins) >= 0;
             var backdrop = useAcrylic && extended ? 3 : 1; // Acrylic or none
             this._acrylic = DwmSetWindowAttribute(this._handle, SystemBackdropAttribute, in backdrop, sizeof(int)) >= 0
-                && backdrop == 3;
+                            && backdrop == 3;
             if (extended && useAcrylic && !this._acrylic)
             {
                 var solidMargins = new Margins();
@@ -611,7 +647,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
             return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
         }
 
-        var luminance = 0.2126 * LinearChannel(color) + 0.7152 * LinearChannel(color >> 8) + 0.0722 * LinearChannel(color >> 16);
+        var luminance = 0.2126 * LinearChannel(color) + 0.7152 * LinearChannel(color >> 8) +
+                        0.0722 * LinearChannel(color >> 16);
         return luminance > 0.179 ? 0u : 0xffffffu;
     }
 
@@ -634,12 +671,12 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         }
 
         return hit == 1 && point.Y >= this._topResizeHeight && point.Y < this._headerHeight
-            && point.X >= 0 && point.X < this._clientBounds.Right && !this._closeBounds.Contains(point)
+               && point.X >= 0 && point.X < this._clientBounds.Right && !this._closeBounds.Contains(point)
             ? 2 // HTCAPTION
             : hit;
     }
 
-    private static Point UnpackPoint(nint position) => new() { X = (short)(long)position, Y = (short)((long)position >> 16) };
+    private static Point UnpackPoint(nint position) => new() { X = (short)position, Y = (short)((long)position >> 16) };
 
     private static bool IsMouseButtonDown(uint message) =>
         message is 0x0201 or 0x0204 or 0x0207 or 0x020B // Client mouse buttons.
@@ -665,7 +702,8 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
         var maximizeState = EnableMenuItem(menu, 0xF030, zoomed ? disabled : 0); // SC_MAXIMIZE
         var restoreState = EnableMenuItem(menu, 0xF120, zoomed ? 0 : disabled); // SC_RESTORE
         _ = SetForegroundWindow(this._handle);
-        var command = TrackPopupMenuEx(menu, 0x0102, origin.X, origin.Y, this._handle, 0); // TPM_RETURNCMD | TPM_RIGHTBUTTON
+        var command = TrackPopupMenuEx(menu, 0x0102, origin.X, origin.Y, this._handle,
+            0); // TPM_RETURNCMD | TPM_RIGHTBUTTON
         if (this._handle == 0)
         {
             return;
@@ -700,7 +738,7 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
 
     private void Release()
     {
-        dispatcher.ShutdownStarting -= this.Dispatcher_ShutdownStarting;
+        this._dispatcher.ShutdownStarting -= this.Dispatcher_ShutdownStarting;
         this._settings.Settings.SettingsChanged -= this.Settings_SettingsChanged;
         this.DetachSelection();
         _ = KillTimer(this._handle, ControlsTimerId);
@@ -801,13 +839,15 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
                     case 0x0111 when wParam == CloseButtonId && lParam == window._closeButton: // WM_COMMAND, BN_CLICKED
                         window.Close();
                         return 0;
-                    case 0x0111 when wParam == PlaybackButtonId && lParam == window._playbackButton: // WM_COMMAND, BN_CLICKED
+                    case 0x0111
+                        when wParam == PlaybackButtonId && lParam == window._playbackButton: // WM_COMMAND, BN_CLICKED
                         window.InvokeAction(window._actions[0].Action);
                         return 0;
                     case 0x0111 when wParam == ResetButtonId && lParam == window._resetButton: // WM_COMMAND, BN_CLICKED
                         window.InvokeAction(window._resetAction);
                         return 0;
-                    case 0x0111 when wParam == ActionsButtonId && lParam == window._actionsButton: // WM_COMMAND, BN_CLICKED
+                    case 0x0111
+                        when wParam == ActionsButtonId && lParam == window._actionsButton: // WM_COMMAND, BN_CLICKED
                         window.ShowActionsMenu();
                         return 0;
                     case 0x0113 when wParam == ControlsTimerId: // WM_TIMER
@@ -823,7 +863,10 @@ internal sealed unsafe partial class CountdownWindow(DispatcherQueue dispatcher,
                             window._isActive = active;
                             if (!window._fullscreen && !window._minimized)
                             {
-                                var header = new Rect { Right = window._clientBounds.Right, Bottom = window._headerHeight };
+                                var header = new Rect
+                                {
+                                    Right = window._clientBounds.Right, Bottom = window._headerHeight
+                                };
                                 _ = InvalidateRect(hwnd, in header, 0);
                             }
                         }

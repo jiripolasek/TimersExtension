@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Runtime.InteropServices;
@@ -172,7 +172,7 @@ internal sealed unsafe partial class CountdownWindow
 
             try
             {
-                if (this._selection is TimerInstance && this._progressPixels > 0)
+                if (this._selection is IReadOnlyTimer && this._progressPixels > 0)
                 {
                     _ = GdipFillRectangleI(graphics, brush, -dirty.Left, -dirty.Top,
                         this._progressPixels, this._clientBounds.Bottom);
@@ -190,7 +190,8 @@ internal sealed unsafe partial class CountdownWindow
                     if (nameLayer == 0)
                     {
                         _ = GdipSetSolidFillColor(brush, ToArgb(this._text, nameOpacity));
-                        this.DrawSceneText(graphics, brush, dirty, this._nameBounds, this._sceneLabelFont, this._displayName);
+                        this.DrawSceneText(graphics, brush, dirty, this._nameBounds, this._sceneLabelFont,
+                            this._displayName);
                     }
 
                     this.DrawFooter(graphics, brush, dirty);
@@ -220,7 +221,7 @@ internal sealed unsafe partial class CountdownWindow
         }
 
         _ = GdipSetSolidFillColor(brush, ToArgb(this._text, this.GetClockOpacity()));
-        if (this._selection is StopwatchInstance
+        if (this._selection is IReadOnlyStopwatch
             && this._displayTime is { Length: > StopwatchFractionLength } stopwatchText
             && this._sceneFractionFont != 0 && this.DrawStopwatchTime(graphics, brush, dirty, stopwatchText))
         {
@@ -245,17 +246,14 @@ internal sealed unsafe partial class CountdownWindow
     private bool DrawStopwatchTime(nint graphics, nint brush, Rect dirty, string text)
     {
         var bounds = this._clockBounds;
-        var layout = new GraphicsRect
-        {
-            Width = bounds.Right - bounds.Left,
-            Height = bounds.Bottom - bounds.Top
-        };
+        var layout = new GraphicsRect { Width = bounds.Right - bounds.Left, Height = bounds.Bottom - bounds.Top };
         var timeLength = text.Length - StopwatchFractionLength;
         var format = this._stopwatchTextFormat;
         fixed (char* time = text)
         {
             var fraction = time + timeLength;
-            if (GdipMeasureString(graphics, time, timeLength, this._sceneClockFont, in layout, format, out var main, out _, out _) != 0
+            if (GdipMeasureString(graphics, time, timeLength, this._sceneClockFont, in layout, format, out var main,
+                    out _, out _) != 0
                 || GdipMeasureString(graphics, fraction, StopwatchFractionLength, this._sceneFractionFont, in layout,
                     format, out var hundredths, out _, out _) != 0)
             {
@@ -268,7 +266,8 @@ internal sealed unsafe partial class CountdownWindow
             layout.X += main.Width;
             // Adjust the smaller text to the baseline of the larger digits.
             layout.Y += (this._clockFontSize - this._fractionFontSize) * this._clockBaselineOffset;
-            _ = GdipDrawString(graphics, fraction, StopwatchFractionLength, this._sceneFractionFont, in layout, format, brush);
+            _ = GdipDrawString(graphics, fraction, StopwatchFractionLength, this._sceneFractionFont, in layout, format,
+                brush);
         }
 
         return true;
@@ -290,7 +289,7 @@ internal sealed unsafe partial class CountdownWindow
                 focused, this._resetAction != ButtonAction.None);
             this.DrawFooterButton(graphics, brush, pen, dirty, this._playbackBounds, this._playbackButton,
                 focused, this._actions[0].Action != ButtonAction.None);
-            this.DrawFooterButton(graphics, brush, pen, dirty, this._actionsBounds, this._actionsButton, focused, enabled: true);
+            this.DrawFooterButton(graphics, brush, pen, dirty, this._actionsBounds, this._actionsButton, focused, true);
         }
         finally
         {
@@ -298,7 +297,15 @@ internal sealed unsafe partial class CountdownWindow
         }
     }
 
-    private void DrawFooterButton(nint graphics, nint brush, nint pen, Rect dirty, Rect bounds, nint button, nint focus, bool enabled)
+    private void DrawFooterButton(
+        nint graphics,
+        nint brush,
+        nint pen,
+        Rect dirty,
+        Rect bounds,
+        nint button,
+        nint focus,
+        bool enabled)
     {
         if (!IsVisibleIn(bounds, dirty))
         {
@@ -307,7 +314,8 @@ internal sealed unsafe partial class CountdownWindow
 
         var playback = button == this._playbackButton;
         var primary = playback && enabled;
-        var highlighted = enabled && (this._hoveredButton == button || (button == this._actionsButton && this._actionsMenuOpen));
+        var highlighted = enabled &&
+                          (this._hoveredButton == button || (button == this._actionsButton && this._actionsMenuOpen));
         var unit = this._dpi / 96f;
         var x = ((bounds.Left + bounds.Right) / 2f) - dirty.Left;
         var y = ((bounds.Top + bounds.Bottom) / 2f) - dirty.Top;
@@ -354,7 +362,8 @@ internal sealed unsafe partial class CountdownWindow
         {
             for (var offset = -1; offset <= 1; offset++)
             {
-                _ = GdipFillEllipse(graphics, brush, x + ((4 * offset - 1.15f) * unit), y - (1.15f * unit), 2.3f * unit, 2.3f * unit);
+                _ = GdipFillEllipse(graphics, brush, x + ((4 * offset - 1.15f) * unit), y - (1.15f * unit), 2.3f * unit,
+                    2.3f * unit);
             }
         }
     }
@@ -373,8 +382,7 @@ internal sealed unsafe partial class CountdownWindow
         {
             GraphicsPoint* triangle = stackalloc GraphicsPoint[3]
             {
-                new() { X = x - (3.8f * unit), Y = y - (5.8f * unit) },
-                new() { X = x + (6.2f * unit), Y = y },
+                new() { X = x - (3.8f * unit), Y = y - (5.8f * unit) }, new() { X = x + (6.2f * unit), Y = y },
                 new() { X = x - (3.8f * unit), Y = y + (5.8f * unit) }
             };
             _ = GdipFillPolygon(graphics, brush, triangle, 3, 0); // FillModeAlternate
@@ -390,8 +398,7 @@ internal sealed unsafe partial class CountdownWindow
         var tipY = y - (3 * unit);
         GraphicsPoint* arrow = stackalloc GraphicsPoint[3]
         {
-            new() { X = tipX, Y = tipY - (3.7f * unit) },
-            new() { X = tipX, Y = tipY },
+            new() { X = tipX, Y = tipY - (3.7f * unit) }, new() { X = tipX, Y = tipY },
             new() { X = tipX + (3.7f * unit), Y = tipY }
         };
         _ = GdipDrawLines(graphics, pen, arrow, 3);
@@ -406,8 +413,10 @@ internal sealed unsafe partial class CountdownWindow
 
         var layout = new GraphicsRect
         {
-            X = bounds.Left - dirty.Left, Y = bounds.Top - dirty.Top,
-            Width = bounds.Right - bounds.Left, Height = bounds.Bottom - bounds.Top
+            X = bounds.Left - dirty.Left,
+            Y = bounds.Top - dirty.Top,
+            Width = bounds.Right - bounds.Left,
+            Height = bounds.Bottom - bounds.Top
         };
         fixed (char* characters = text)
         {
@@ -417,7 +426,8 @@ internal sealed unsafe partial class CountdownWindow
 
     private static bool IsVisibleIn(Rect bounds, Rect dirty) =>
         bounds.Left < bounds.Right && bounds.Top < bounds.Bottom
-        && bounds.Left < dirty.Right && bounds.Right > dirty.Left && bounds.Top < dirty.Bottom && bounds.Bottom > dirty.Top;
+                                   && bounds.Left < dirty.Right && bounds.Right > dirty.Left &&
+                                   bounds.Top < dirty.Bottom && bounds.Bottom > dirty.Top;
 
     private void DrawHeader(nint graphics, nint brush, Rect dirty)
     {
@@ -426,8 +436,10 @@ internal sealed unsafe partial class CountdownWindow
             var gripWidth = this.Scale(28);
             var gripHeight = this.Scale(3);
             var gripOpacity = this._highContrast
-                ? (this._isActive ? 255 : 180)
-                : (this._isActive ? 138 : 72);
+                ? this._isActive ? 255 : 180
+                : this._isActive
+                    ? 138
+                    : 72;
             _ = GdipSetSolidFillColor(brush, ToArgb(this._text, (byte)gripOpacity));
             _ = GdipFillRectangleI(graphics, brush, ((this._clientBounds.Right - gripWidth) / 2) - dirty.Left,
                 ((this._topResizeHeight + this._headerHeight - gripHeight) / 2) - dirty.Top, gripWidth, gripHeight);
@@ -437,7 +449,8 @@ internal sealed unsafe partial class CountdownWindow
         if (this._hoveredButton == this._closeButton || keyboardFocus)
         {
             _ = GdipSetSolidFillColor(brush, ToArgb(this._text, 38));
-            _ = GdipFillRectangleI(graphics, brush, this._closeBounds.Left - dirty.Left, this._closeBounds.Top - dirty.Top,
+            _ = GdipFillRectangleI(graphics, brush, this._closeBounds.Left - dirty.Left,
+                this._closeBounds.Top - dirty.Top,
                 this._closeBounds.Right - this._closeBounds.Left, this._closeBounds.Bottom - this._closeBounds.Top);
         }
 
@@ -445,7 +458,8 @@ internal sealed unsafe partial class CountdownWindow
         this.DrawSceneText(graphics, brush, dirty, this._closeBounds, this._sceneLabelFont, "×");
         if (keyboardFocus)
         {
-            _ = GdipFillRectangleI(graphics, brush, ((this._closeBounds.Left + this._closeBounds.Right) / 2) - this.Scale(7) - dirty.Left,
+            _ = GdipFillRectangleI(graphics, brush,
+                ((this._closeBounds.Left + this._closeBounds.Right) / 2) - this.Scale(7) - dirty.Left,
                 this._closeBounds.Bottom - this.Scale(4) - dirty.Top, this.Scale(14), this.Scale(1));
         }
     }
@@ -469,42 +483,6 @@ internal sealed unsafe partial class CountdownWindow
         }
 
         return DefSubclassProc(hwnd, message, wParam, lParam);
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PaintInfo
-    {
-        public nint Dc;
-        public int Erase;
-        public Rect Bounds;
-        public int Restore;
-        public int Update;
-        public fixed byte Reserved[32];
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GraphicsStartup
-    {
-        public uint Version;
-        public nint Callback;
-        public int SuppressBackgroundThread;
-        public int SuppressExternalCodecs;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GraphicsRect
-    {
-        public float X;
-        public float Y;
-        public float Width;
-        public float Height;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct GraphicsPoint
-    {
-        public float X;
-        public float Y;
     }
 
     [LibraryImport("user32.dll")]
@@ -565,7 +543,13 @@ internal sealed unsafe partial class CountdownWindow
     private static partial int GdipDeleteStringFormat(nint format);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipCreateBitmapFromScan0(int width, int height, int stride, int format, nint scan, out nint bitmap);
+    private static partial int GdipCreateBitmapFromScan0(
+        int width,
+        int height,
+        int stride,
+        int format,
+        nint scan,
+        out nint bitmap);
 
     [LibraryImport("gdiplus.dll")]
     private static partial int GdipDisposeImage(nint image);
@@ -601,7 +585,13 @@ internal sealed unsafe partial class CountdownWindow
     private static partial int GdipFillRectangleI(nint graphics, nint brush, int x, int y, int width, int height);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipFillRectangle(nint graphics, nint brush, float x, float y, float width, float height);
+    private static partial int GdipFillRectangle(
+        nint graphics,
+        nint brush,
+        float x,
+        float y,
+        float width,
+        float height);
 
     [LibraryImport("gdiplus.dll")]
     private static partial int GdipFillEllipse(nint graphics, nint brush, float x, float y, float width, float height);
@@ -610,7 +600,12 @@ internal sealed unsafe partial class CountdownWindow
     private static partial int GdipSetSmoothingMode(nint graphics, int mode);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipFillPolygon(nint graphics, nint brush, GraphicsPoint* points, int count, int fillMode);
+    private static partial int GdipFillPolygon(
+        nint graphics,
+        nint brush,
+        GraphicsPoint* points,
+        int count,
+        int fillMode);
 
     [LibraryImport("gdiplus.dll")]
     private static partial int GdipCreatePen1(uint color, float width, int unit, out nint pen);
@@ -628,16 +623,74 @@ internal sealed unsafe partial class CountdownWindow
     private static partial int GdipDrawEllipse(nint graphics, nint pen, float x, float y, float width, float height);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipDrawArc(nint graphics, nint pen, float x, float y, float width, float height, float startAngle, float sweepAngle);
+    private static partial int GdipDrawArc(
+        nint graphics,
+        nint pen,
+        float x,
+        float y,
+        float width,
+        float height,
+        float startAngle,
+        float sweepAngle);
 
     [LibraryImport("gdiplus.dll")]
     private static partial int GdipDrawLines(nint graphics, nint pen, GraphicsPoint* points, int count);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipDrawString(nint graphics, char* text, int length, nint font,
-        in GraphicsRect layout, nint format, nint brush);
+    private static partial int GdipDrawString(
+        nint graphics,
+        char* text,
+        int length,
+        nint font,
+        in GraphicsRect layout,
+        nint format,
+        nint brush);
 
     [LibraryImport("gdiplus.dll")]
-    private static partial int GdipMeasureString(nint graphics, char* text, int length, nint font,
-        in GraphicsRect layout, nint format, out GraphicsRect bounds, out int fitted, out int lines);
+    private static partial int GdipMeasureString(
+        nint graphics,
+        char* text,
+        int length,
+        nint font,
+        in GraphicsRect layout,
+        nint format,
+        out GraphicsRect bounds,
+        out int fitted,
+        out int lines);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaintInfo
+    {
+        public nint Dc;
+        public int Erase;
+        public Rect Bounds;
+        public int Restore;
+        public int Update;
+        public fixed byte Reserved[32];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GraphicsStartup
+    {
+        public uint Version;
+        public nint Callback;
+        public int SuppressBackgroundThread;
+        public int SuppressExternalCodecs;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GraphicsRect
+    {
+        public float X;
+        public float Y;
+        public float Width;
+        public float Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GraphicsPoint
+    {
+        public float X;
+        public float Y;
+    }
 }

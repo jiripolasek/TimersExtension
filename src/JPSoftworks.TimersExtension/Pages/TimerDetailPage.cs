@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -31,8 +31,10 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
         }
     }
 
-    private readonly TimerInstance _timer;
+    private readonly IReadOnlyTimer _timer;
     private readonly TimerScheduler _scheduler;
+    private readonly SettingsManager _settings;
+    private readonly Func<Guid, bool> _showWindow;
     private readonly ListItem _summaryItem;
     private readonly ListItem _alarmSoundItem;
     private IListItem[] _items = [];
@@ -44,10 +46,16 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
     private string _lastName = string.Empty;
     private bool _uiUpdatesEnabled;
 
-    public TimerDetailPage(TimerInstance timer, TimerScheduler scheduler)
+    public TimerDetailPage(
+        IReadOnlyTimer timer,
+        TimerScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         this._timer = timer;
         this._scheduler = scheduler;
+        this._settings = settings;
+        this._showWindow = showWindow;
         this._lastState = timer.State;
         this._lastName = timer.Name;
 
@@ -78,7 +86,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
         {
             this.SyncPageIcon();
             this._timer.PropertyChanged += this.Timer_PropertyChanged;
-            TimerServices.Settings.TimerPresentationChanged += this.Settings_TimerPresentationChanged;
+            this._settings.TimerPresentationChanged += this.Settings_TimerPresentationChanged;
             this.UpdateSummaryItem();
             this.UpdateAlarmSoundItem();
             var contentChanged = this._lastState != this._timer.State || this._lastName != this._timer.Name
@@ -97,7 +105,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
         else
         {
             this._timer.PropertyChanged -= this.Timer_PropertyChanged;
-            TimerServices.Settings.TimerPresentationChanged -= this.Settings_TimerPresentationChanged;
+            this._settings.TimerPresentationChanged -= this.Settings_TimerPresentationChanged;
         }
     }
 
@@ -105,19 +113,19 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
     {
         switch (e.PropertyName)
         {
-            case nameof(TimerInstance.Remaining):
-            case nameof(TimerInstance.ExpectedEnd):
+            case nameof(IReadOnlyTimer.Remaining):
+            case nameof(IReadOnlyTimer.ExpectedEnd):
                 this.UpdateSummaryItem();
                 break;
 
-            case nameof(TimerInstance.Name):
+            case nameof(IReadOnlyTimer.Name):
                 this.Title = LabelFormatter.FormatTimerName(this._timer.Name, this._timer.Duration);
                 this._lastName = this._timer.Name;
                 this.RebuildItems();
                 this.RaiseItemsChanged();
                 break;
 
-            case nameof(TimerInstance.State):
+            case nameof(IReadOnlyTimer.State):
                 this._lastState = this._timer.State;
                 this.SyncPageIcon();
                 this.UpdateSummaryItem();
@@ -125,13 +133,13 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
                 this.RaiseItemsChanged();
                 break;
 
-            case nameof(TimerInstance.CountdownDuration)
+            case nameof(IReadOnlyTimer.CountdownDuration)
                 when this._lastCountdownDuration != this._timer.CountdownDuration:
                 this.RebuildItems();
                 this.RaiseItemsChanged();
                 break;
 
-            case nameof(TimerInstance.AlarmSoundId):
+            case nameof(IReadOnlyTimer.AlarmSoundId):
                 this.UpdateAlarmSoundItem();
                 break;
         }
@@ -178,7 +186,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
                 AddAction(items, shortcutCommands, this.CreateStopCommand(), Strings.Action_Stop, Icons.StopStopwatch,
                     Chords.Stop);
                 AddAction(items, shortcutCommands, this.CreateRestartCommand(), Strings.Action_Restart,
-                    new IconInfo("\uE777"), Chords.Restart);
+                    Icons.RestartTimer, Chords.Restart);
                 break;
 
             case TimerState.Paused:
@@ -187,7 +195,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
                 AddAction(items, shortcutCommands, this.CreateStopCommand(), Strings.Action_Stop, Icons.StopStopwatch,
                     Chords.Stop);
                 AddAction(items, shortcutCommands, this.CreateRestartCommand(), Strings.Action_Restart,
-                    new IconInfo("\uE777"), Chords.Restart);
+                    Icons.RestartTimer, Chords.Restart);
                 break;
 
             case TimerState.Finished:
@@ -197,7 +205,8 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
                 break;
         }
 
-        var countdownWindow = new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._timer.Id));
+        var countdownWindow
+            = new CommandContextItem(ShowCountdownWindowCommand.ForTimer(this._timer.Id, this._showWindow));
         items.Add(new ListItem(countdownWindow));
         shortcutCommands.Add(countdownWindow);
 
@@ -240,7 +249,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
         this._summaryItem.Subtitle = this._timer.State == TimerState.Finished && this._timer.SnoozeDuration is null
             ? Strings.State_Finished
             : LabelFormatter.FormatTimerListSubtitle(this._timer,
-                TimerServices.Settings.ShouldShowTimerSeconds(this._timer.Remaining));
+                this._settings.ShouldShowTimerSeconds(this._timer.Remaining));
         this._summaryItem.Icon = this.GetIconForCurrentState();
         this.Title = LabelFormatter.FormatTimerName(this._timer.Name, this._timer.Duration);
     }
@@ -292,7 +301,8 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
             deleteCommand,
             Strings.Confirm_DeleteTimer_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteTimer_Description,
-                LabelFormatter.FormatTimerName(this._timer.Name, this._timer.Duration)));
+                LabelFormatter.FormatTimerName(this._timer.Name, this._timer.Duration)),
+            () => this._settings.ConfirmDeletion);
     }
 
     private IconInfo GetIconForCurrentState() =>
@@ -300,7 +310,7 @@ internal sealed partial class TimerDetailPage : ListPage, INotifyItemsChanged, I
         {
             TimerState.Running => TimerProgressIconHelper.GetRunningTimerIcon(this._timer.CountdownDuration,
                 this._timer.Remaining,
-                TimerServices.Settings.AnimatedTimerIcons),
+                this._settings.AnimatedTimerIcons),
             TimerState.Paused => Icons.PausedTimer,
             TimerState.Finished => Icons.FinishedTimer,
             TimerState.Cancelled => Icons.CancelledTimer,

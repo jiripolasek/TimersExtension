@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -42,8 +42,10 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
 
     private const int SoftRefreshItemCount = -2;
 
-    private readonly StopwatchInstance _stopwatch;
+    private readonly IReadOnlyStopwatch _stopwatch;
     private readonly StopwatchScheduler _scheduler;
+    private readonly SettingsManager _settings;
+    private readonly Func<Guid, bool> _showWindow;
     private readonly LapStopwatchCommand _lapCommand;
     private readonly ElapsedCommand _elapsedCommand;
     private readonly ListItem _elapsedItem;
@@ -58,10 +60,16 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
     private StopwatchState _lastState;
     private volatile bool _uiUpdatesEnabled;
 
-    public StopwatchDetailPage(StopwatchInstance stopwatch, StopwatchScheduler scheduler)
+    public StopwatchDetailPage(
+        IReadOnlyStopwatch stopwatch,
+        StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         this._stopwatch = stopwatch;
         this._scheduler = scheduler;
+        this._settings = settings;
+        this._showWindow = showWindow;
         this._refreshes = new NotificationQueue(this._gate);
         this._lapCommand = new LapStopwatchCommand(stopwatch.Id, scheduler);
         this._elapsedCommand = new ElapsedCommand { Action = this._lapCommand };
@@ -112,12 +120,12 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
     {
         switch (e.PropertyName)
         {
-            case nameof(StopwatchInstance.Elapsed):
+            case nameof(IReadOnlyStopwatch.Elapsed):
                 this.UpdateTimeDisplays();
                 break;
 
-            case nameof(StopwatchInstance.Laps):
-            case nameof(StopwatchInstance.State):
+            case nameof(IReadOnlyStopwatch.Laps):
+            case nameof(IReadOnlyStopwatch.State):
                 lock (this._gate)
                 {
                     if (!this._uiUpdatesEnabled)
@@ -214,7 +222,8 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
                 break;
         }
 
-        var stopwatchWindow = new CommandContextItem(new ShowCountdownWindowCommand(this._scheduler, this._stopwatch.Id));
+        var stopwatchWindow
+            = new CommandContextItem(ShowCountdownWindowCommand.ForStopwatch(this._stopwatch.Id, this._showWindow));
         items.Add(new ListItem(stopwatchWindow));
         shortcutCommands.Add(stopwatchWindow);
 
@@ -224,7 +233,8 @@ internal sealed partial class StopwatchDetailPage : ListPage, INotifyItemsChange
             deleteCommand,
             Strings.Confirm_DeleteStopwatch_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteStopwatch_Description,
-                LabelFormatter.FormatStopwatchName(this._stopwatch.Name)));
+                LabelFormatter.FormatStopwatchName(this._stopwatch.Name)),
+            () => this._settings.ConfirmDeletion);
 
         AddAction(items, shortcutCommands, confirmedDeleteCommand, Strings.Action_Delete, Icons.Delete, Chords.Delete,
             true);

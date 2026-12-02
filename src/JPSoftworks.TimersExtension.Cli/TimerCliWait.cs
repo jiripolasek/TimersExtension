@@ -4,7 +4,6 @@
 //
 // ------------------------------------------------------------
 
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 using JPSoftworks.TimersExtension.Services;
@@ -13,8 +12,10 @@ namespace JPSoftworks.TimersExtension.Cli;
 
 internal static class TimerCliWait
 {
-    public static async Task<TimerCliResponse> RunAsync(TimerCliRequest target,
-        Func<TimerCliRequest, CancellationToken, Task<TimerCliResponse>> send, CancellationToken cancellationToken,
+    public static async Task<TimerCliResponse> RunAsync(
+        TimerCliRequest target,
+        Func<TimerCliRequest, CancellationToken, Task<TimerCliResponse>> send,
+        CancellationToken cancellationToken,
         TimeProvider? timeProvider = null)
     {
         var request = target with { Command = "status", Seconds = null };

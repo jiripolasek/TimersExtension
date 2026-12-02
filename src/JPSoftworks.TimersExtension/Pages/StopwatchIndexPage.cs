@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -35,6 +35,8 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
 
     private readonly Dictionary<Guid, StopwatchInstanceListItem> _stopwatchItems = [];
     private readonly StopwatchScheduler _stopwatchScheduler;
+    private readonly SettingsManager _settings;
+    private readonly Func<Guid, bool> _showWindow;
     private readonly SchedulerRefreshTimer _dateRefreshTimer;
     private readonly ListItem _createStopwatchItem;
     private readonly StopwatchFallbackCommandItem _queryStopwatchCommandItem;
@@ -49,9 +51,14 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
     private bool _showOlderResults;
     private DateOnly _subtitleDate = DateOnly.FromDateTime(DateTime.Today);
 
-    public StopwatchIndexPage(StopwatchScheduler stopwatchScheduler)
+    public StopwatchIndexPage(
+        StopwatchScheduler stopwatchScheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         this._stopwatchScheduler = stopwatchScheduler;
+        this._settings = settings;
+        this._showWindow = showWindow;
         this._dateRefreshTimer
             = new SchedulerRefreshTimer(TimeProvider.System, TimeSpan.FromMinutes(1), this.RefreshDates);
         this._createStopwatchItem = new ListItem(new CreateStopwatchCommand(this._stopwatchScheduler))
@@ -72,7 +79,7 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
             clearAllCommand,
             Strings.Confirm_ClearAllStopwatches_Title,
             Strings.Confirm_ClearAllStopwatches_Description,
-            () => TimerServices.Settings.ConfirmClearAll);
+            () => settings.ConfirmClearAll);
         this._createStopwatchItem.MoreCommands =
         [
             new CommandContextItem(stopAllCommand)
@@ -155,7 +162,7 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
 
     public override IListItem[] GetItems()
     {
-        var stopwatches = this._stopwatchScheduler.GetStopwatchesSnapshot();
+        var stopwatches = this._stopwatchScheduler.GetLiveStopwatches();
         var query = this.SearchText.Trim();
         var today = DateOnly.FromDateTime(DateTime.Today);
         var dateChanged = today != this._subtitleDate;
@@ -216,7 +223,7 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
         return [.. items];
     }
 
-    private void AddOverviewItems(IReadOnlyList<StopwatchInstance> stopwatches, List<IListItem> items)
+    private void AddOverviewItems(IReadOnlyList<IReadOnlyStopwatch> stopwatches, List<IListItem> items)
     {
         var active = stopwatches.Where(stopwatch => stopwatch.State is StopwatchState.Running or StopwatchState.Paused)
             .ToList();
@@ -276,17 +283,18 @@ internal sealed partial class StopwatchIndexPage : DynamicListPage, INotifyItems
             return null;
         }
 
-        return new CommandItem(new StopwatchDockPage(this._stopwatchScheduler, stopwatch));
+        return new CommandItem(new StopwatchDockPage(this._stopwatchScheduler, this._settings, this._showWindow,
+            stopwatch));
     }
 
-    private StopwatchInstanceListItem GetOrCreateStopwatchItem(StopwatchInstance stopwatch)
+    private StopwatchInstanceListItem GetOrCreateStopwatchItem(IReadOnlyStopwatch stopwatch)
     {
         if (this._stopwatchItems.TryGetValue(stopwatch.Id, out var item))
         {
             return item;
         }
 
-        item = new StopwatchInstanceListItem(stopwatch, this._stopwatchScheduler);
+        item = new StopwatchInstanceListItem(stopwatch, this._stopwatchScheduler, this._settings, this._showWindow);
         item.SetUIUpdatesEnabled(this._uiUpdatesEnabled);
         this._stopwatchItems[stopwatch.Id] = item;
         return item;

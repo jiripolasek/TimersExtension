@@ -1,11 +1,12 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using JPSoftworks.TimersExtension.Models;
 
 namespace JPSoftworks.TimersExtension.Services;
@@ -65,6 +66,12 @@ public sealed partial class StopwatchScheduler : IDisposable
         this._uiUpdateTimer.SetEnabled(this._stopwatches.Values.Any(static stopwatch =>
             stopwatch.State == StopwatchState.Running));
 
+    internal bool IsStopwatchStoreReadOnly()
+    {
+        this.EnsureInitialized();
+        return this._storage.IsReadOnly;
+    }
+
     public void Initialize()
     {
         lock (this._initializationGate)
@@ -105,17 +112,34 @@ public sealed partial class StopwatchScheduler : IDisposable
         NotificationQueue.Raise(this.StopwatchesChanged, this);
     }
 
-    public IReadOnlyList<StopwatchInstance> GetStopwatchesSnapshot()
+    public IReadOnlyList<StopwatchInstance> GetStopwatchesSnapshot() => this.GetStopwatches(true);
+
+    internal IReadOnlyList<IReadOnlyStopwatch> GetLiveStopwatches() => this.GetStopwatches(false);
+
+    private StopwatchInstance[] GetStopwatches(bool snapshot)
     {
         lock (this._gate)
         {
-            List<StopwatchInstance> list = [.. this._stopwatches.Values];
-            list.Sort((a, b) => b.CreatedAt.CompareTo(a.CreatedAt));
-            return list;
+            var items = this._stopwatches.Values.OrderByDescending(static item => item.CreatedAt);
+            if (!snapshot)
+            {
+                return items.ToArray();
+            }
+
+            var capturedAt = DateTimeOffset.UtcNow;
+            return items.Select(item => item.CreateSnapshot(capturedAt)).ToArray();
         }
     }
 
-    public StopwatchInstance? TryGetStopwatch(Guid stopwatchId)
+    internal Guid[] GetStopwatchIds()
+    {
+        lock (this._gate)
+        {
+            return this._stopwatches.Keys.ToArray();
+        }
+    }
+
+    public IReadOnlyStopwatch? TryGetStopwatch(Guid stopwatchId)
     {
         lock (this._gate)
         {
@@ -127,7 +151,7 @@ public sealed partial class StopwatchScheduler : IDisposable
     {
         lock (this._gate)
         {
-            return this._stopwatches.GetValueOrDefault(id)?.CreatePersistenceSnapshot();
+            return this._stopwatches.GetValueOrDefault(id)?.CreateSnapshot();
         }
     }
 
@@ -138,7 +162,7 @@ public sealed partial class StopwatchScheduler : IDisposable
             var page = this._stopwatches.Values
                 .Where(item => all || item.State is StopwatchState.Running or StopwatchState.Paused)
                 .OrderByDescending(static item => item.CreatedAt).ThenBy(static item => item.Id)
-                .Skip(offset).Take(count).Select(static item => item.CreatePersistenceSnapshot()).ToArray();
+                .Skip(offset).Take(count).Select(static item => item.CreateSnapshot()).ToArray();
             return (page, this._stopwatches.Keys.ToArray());
         }
     }
@@ -157,6 +181,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             this._stopwatches[instance.Id] = instance;
             this.Persist();
         }
@@ -165,9 +190,9 @@ public sealed partial class StopwatchScheduler : IDisposable
         return instance;
     }
 
-    public StopwatchInstance CreateAndStart(string? name = null) => this.CreateAndStart(name, snapshot: false);
+    public StopwatchInstance CreateAndStart(string? name = null) => this.CreateAndStart(name, out _, false);
 
-    internal StopwatchInstance CreateAndStart(string? name, bool snapshot)
+    internal StopwatchInstance CreateAndStart(string? name, out Task saved, bool snapshot)
     {
         this.EnsureInitialized();
 
@@ -178,33 +203,39 @@ public sealed partial class StopwatchScheduler : IDisposable
         StopwatchInstance result;
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             this._stopwatches[instance.Id] = instance;
             this._uiUpdateTimer.SetEnabled(true);
-            this.Persist();
-            result = snapshot ? instance.CreatePersistenceSnapshot() : instance;
+            saved = this.Persist();
+            result = snapshot ? instance.CreateSnapshot() : instance;
         }
 
         NotificationQueue.Raise(this.StopwatchesChanged, this);
         return result;
     }
 
-    public void Start(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Running);
+    public void Start(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Running, out _);
 
-    public void Pause(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Paused);
+    public void Pause(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Paused, out _);
 
     public void Resume(Guid stopwatchId) => this.Start(stopwatchId);
 
-    public void Stop(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Stopped);
+    public void Stop(Guid stopwatchId) => this.ChangeState(stopwatchId, StopwatchState.Stopped, out _);
 
     internal (StopwatchInstance? Stopwatch, bool Changed) ChangeState(
-        Guid stopwatchId, StopwatchState target, bool snapshot = false)
+        Guid stopwatchId,
+        StopwatchState target,
+        out Task saved,
+        bool snapshot = false)
     {
+        saved = Task.CompletedTask;
         this.EnsureInitialized();
         var now = DateTimeOffset.UtcNow;
         StopwatchInstance result;
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch))
             {
                 return (null, false);
@@ -225,12 +256,12 @@ public sealed partial class StopwatchScheduler : IDisposable
                     this.UpdateRefreshTimer();
                     break;
                 default:
-                    return (snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch, false);
+                    return (snapshot ? stopwatch.CreateSnapshot() : stopwatch, false);
             }
 
-            this.Persist();
+            saved = this.Persist();
             this._notifications.Enqueue(stopwatch.NotifyStateChanged);
-            result = snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch;
+            result = snapshot ? stopwatch.CreateSnapshot() : stopwatch;
         }
 
         this._notifications.Drain();
@@ -246,6 +277,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             foreach (var stopwatch in this._stopwatches.Values)
             {
                 if (stopwatch.State is not (StopwatchState.Running or StopwatchState.Paused))
@@ -273,9 +305,9 @@ public sealed partial class StopwatchScheduler : IDisposable
         }
     }
 
-    public void Reset(Guid stopwatchId) => this.Reset(stopwatchId, whenPausedOrStopped: false);
+    public void Reset(Guid stopwatchId) => this.Reset(stopwatchId, false);
 
-    internal void ResetPausedOrStopped(Guid stopwatchId) => this.Reset(stopwatchId, whenPausedOrStopped: true);
+    internal void ResetPausedOrStopped(Guid stopwatchId) => this.Reset(stopwatchId, true);
 
     private void Reset(Guid stopwatchId, bool whenPausedOrStopped)
     {
@@ -283,6 +315,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._stopwatches.TryGetValue(stopwatchId, out var stopwatch)
                 || (whenPausedOrStopped && stopwatch.State is not (StopwatchState.Paused or StopwatchState.Stopped)))
             {
@@ -300,10 +333,11 @@ public sealed partial class StopwatchScheduler : IDisposable
         NotificationQueue.Raise(this.StopwatchesChanged, this);
     }
 
-    public LapRecord? RecordLap(Guid stopwatchId) => this.RecordLap(stopwatchId, snapshot: false).Lap;
+    public LapRecord? RecordLap(Guid stopwatchId) => this.RecordLap(stopwatchId, out _, false).Lap;
 
-    internal (StopwatchInstance? Stopwatch, LapRecord? Lap) RecordLap(Guid stopwatchId, bool snapshot)
+    internal (StopwatchInstance? Stopwatch, LapRecord? Lap) RecordLap(Guid stopwatchId, out Task saved, bool snapshot)
     {
+        saved = Task.CompletedTask;
         this.EnsureInitialized();
         var now = DateTimeOffset.UtcNow;
         LapRecord lap;
@@ -312,6 +346,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._stopwatches.TryGetValue(stopwatchId, out stopwatch))
             {
                 return (null, null);
@@ -319,13 +354,13 @@ public sealed partial class StopwatchScheduler : IDisposable
 
             if (stopwatch.State != StopwatchState.Running)
             {
-                return (snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch, null);
+                return (snapshot ? stopwatch.CreateSnapshot() : stopwatch, null);
             }
 
             lap = stopwatch.RecordLap(now, false);
-            this.Persist();
+            saved = this.Persist();
             this._notifications.Enqueue(stopwatch.NotifyLapsChanged);
-            result = snapshot ? stopwatch.CreatePersistenceSnapshot() : stopwatch;
+            result = snapshot ? stopwatch.CreateSnapshot() : stopwatch;
         }
 
         this._notifications.Drain();
@@ -341,6 +376,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (!this._stopwatches.Remove(stopwatchId))
             {
                 return;
@@ -360,6 +396,7 @@ public sealed partial class StopwatchScheduler : IDisposable
 
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (this._stopwatches.Count == 0)
             {
                 return;
@@ -374,22 +411,10 @@ public sealed partial class StopwatchScheduler : IDisposable
         NotificationQueue.Raise(this.StopwatchesRemoved, this);
     }
 
-    private void Persist()
+    private Task Persist()
     {
-        List<StopwatchInstance> stopwatches;
-        lock (this._gate)
-        {
-            // Materialize immutable-in-practice snapshots while holding the scheduler
-            // lock. JsonStorageService writes asynchronously, so passing the live
-            // instances could otherwise persist fields from different state transitions.
-            stopwatches = new List<StopwatchInstance>(this._stopwatches.Count);
-            foreach (var stopwatch in this._stopwatches.Values)
-            {
-                stopwatches.Add(stopwatch.CreatePersistenceSnapshot());
-            }
-        }
-
-        this._storage.Save(stopwatches);
+        var stopwatches = this._stopwatches.Values.Select(static item => item.CreateSnapshot()).ToArray();
+        return this._storage.Save(stopwatches);
     }
 
     private void EnsureInitialized()

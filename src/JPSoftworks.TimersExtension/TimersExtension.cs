@@ -1,11 +1,11 @@
-// Copyright (c) Microsoft Corporation
-// The Microsoft Corporation licenses this file to you under the MIT license.
-// See the LICENSE file in the project root for more information.
+// ------------------------------------------------------------
+// 
+// Copyright (c) Jiří Polášek. All rights reserved.
+// 
+// ------------------------------------------------------------
 
 using System.Runtime.InteropServices;
 using System.Threading;
-using JPSoftworks.TimersExtension.Resources;
-using JPSoftworks.TimersExtension.Services;
 
 namespace JPSoftworks.TimersExtension;
 
@@ -16,23 +16,6 @@ public sealed partial class TimersExtension : IExtension, IDisposable
 
     private readonly TimersExtensionCommandsProvider _provider;
     private bool _disposed;
-
-    public TimersExtension(ManualResetEvent extensionDisposedEvent)
-        : this(extensionDisposedEvent, new TimersExtensionCommandsProvider())
-    {
-        TimerServices.Storage.InitializeStarterTemplates(TimerServices.Settings.FilePath);
-        TimerServices.Scheduler.Initialize();
-        TimerServices.StopwatchScheduler.Initialize();
-        if (TimerServices.Storage.IsReadOnly || TimerServices.StopwatchStorage.IsReadOnly)
-        {
-            var message = TimerServices.Storage.TimersAreReadOnly
-                ? Strings.Storage_ReadOnlyTimersMessage
-                : Strings.Storage_ReadOnlyMessage;
-            NotificationQueue.InvokeSafely(() => AlarmService.ShowNotice(Strings.Storage_ReadOnlyTitle, message));
-        }
-
-        TimerServices.StartCli();
-    }
 
     internal TimersExtension(ManualResetEvent extensionDisposedEvent, TimersExtensionCommandsProvider provider)
     {

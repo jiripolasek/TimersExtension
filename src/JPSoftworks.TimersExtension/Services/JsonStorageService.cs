@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Diagnostics;
@@ -19,20 +19,23 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
     private const int LockViolation = 33;
 
     private readonly string _filePath;
+    private readonly Action<string>? _onSaveFailed;
     private readonly string _backupFilePath;
     private readonly string _tempFilePath;
     private readonly JsonTypeInfo<T[]> _typeInfo;
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private readonly Lock _persistGate = new();
     private Task _persistTask = Task.CompletedTask;
-    private volatile bool _isReadOnly;
+    private volatile Task? _readOnlyFailure;
+    private bool _preserveBackupOnNextSave;
     private bool _disposed;
 
-    internal bool IsReadOnly => this._isReadOnly;
+    internal bool IsReadOnly => this._readOnlyFailure is not null;
 
-    public JsonStorageService(string filePath, JsonTypeInfo<T[]> typeInfo)
+    public JsonStorageService(string filePath, JsonTypeInfo<T[]> typeInfo, Action<string>? onSaveFailed = null)
     {
         this._filePath = filePath;
+        this._onSaveFailed = onSaveFailed;
         this._backupFilePath = $"{filePath}.bak";
         this._tempFilePath = $"{filePath}.tmp";
         this._typeInfo = typeInfo;
@@ -57,7 +60,14 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
         this._mutex.Wait();
         try
         {
-            return this.TryLoad(this._filePath) ?? this.TryLoad(this._backupFilePath) ?? [];
+            var items = this.TryLoad(this._filePath);
+            if (items is null && this.TryLoad(this._backupFilePath) is { } backup)
+            {
+                this._preserveBackupOnNextSave = true;
+                return backup;
+            }
+
+            return items ?? [];
         }
         finally
         {
@@ -65,12 +75,12 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
         }
     }
 
-    public void Save(IReadOnlyList<T> items)
+    public Task Save(IReadOnlyList<T> items)
     {
         ObjectDisposedException.ThrowIf(this._disposed, this);
-        if (this._isReadOnly)
+        if (this._readOnlyFailure is { } failure)
         {
-            return;
+            return failure;
         }
 
         T[] snapshot;
@@ -84,10 +94,10 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
             snapshot = [.. items];
         }
 
-        this.EnqueuePersist(() => this.WriteWithLockAsync(snapshot));
+        return this.EnqueuePersist(snapshot);
     }
 
-    private void EnqueuePersist(Func<Task> work)
+    private Task EnqueuePersist(T[] snapshot)
     {
         lock (this._persistGate)
         {
@@ -97,7 +107,16 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
                     async t =>
                     {
                         _ = t.Exception;
-                        await work().ConfigureAwait(false);
+                        try
+                        {
+                            await this.WriteWithLockAsync(snapshot).ConfigureAwait(false);
+                        }
+                        catch (Exception) when (!t.IsFaulted && this._onSaveFailed is not null)
+                        {
+                            // Report the first failure until a later snapshot saves successfully.
+                            NotificationQueue.InvokeSafely(() => this._onSaveFailed(Path.GetFileName(this._filePath)));
+                            throw;
+                        }
                     },
                     CancellationToken.None,
                     TaskContinuationOptions.None,
@@ -110,6 +129,7 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
                 CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted,
                 TaskScheduler.Default);
+            return this._persistTask;
         }
     }
 
@@ -118,8 +138,9 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
         await this._mutex.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (this._isReadOnly)
+            if (this._readOnlyFailure is { } failure)
             {
+                await failure.ConfigureAwait(false);
                 return;
             }
 
@@ -133,12 +154,15 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
 
                 if (File.Exists(this._filePath))
                 {
-                    File.Replace(this._tempFilePath, this._filePath, this._backupFilePath, true);
+                    var backupPath = this._preserveBackupOnNextSave ? null : this._backupFilePath;
+                    File.Replace(this._tempFilePath, this._filePath, backupPath, true);
                 }
                 else
                 {
                     File.Move(this._tempFilePath, this._filePath);
                 }
+
+                this._preserveBackupOnNextSave = false;
             }
             finally
             {
@@ -175,7 +199,9 @@ public sealed partial class JsonStorageService<T> : IStorageService<T>, IDisposa
     private void MarkReadOnly(string path, Exception exception)
     {
         // The caller may still hold backup data after the primary file becomes readable again.
-        this._isReadOnly = true;
+        var failure = Task.FromException(new IOException($"Storage is read-only for '{path}'.", exception));
+        _ = failure.Exception;
+        this._readOnlyFailure = failure;
         Trace.TraceError("Storage is read-only for this session after an error accessing '{0}': {1}", path, exception);
     }
 

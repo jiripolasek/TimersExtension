@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Runtime.InteropServices;
@@ -20,6 +20,13 @@ internal partial interface INotificationActivationCallback
 [Guid("8aa216ac-2003-4616-b779-a77eadaf46e4")]
 internal sealed partial class AlarmNotificationActivator : INotificationActivationCallback
 {
+    private readonly Func<AlarmService?> _getAlarms;
+
+    public AlarmNotificationActivator(Func<AlarmService?> getAlarms)
+    {
+        this._getAlarms = getAlarms;
+    }
+
     public void Activate(string appUserModelId, string? invokedArgs, nint userInput, uint inputCount) =>
-        TimerServices.AlarmService.ActivateToast(invokedArgs);
+        this._getAlarms()?.ActivateToast(invokedArgs);
 }

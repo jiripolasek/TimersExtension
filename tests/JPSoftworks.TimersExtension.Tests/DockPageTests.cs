@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.ComponentModel;
@@ -26,6 +26,52 @@ public sealed class DockPageTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "JPSoftworks.TimersExtension.Tests",
         Guid.NewGuid().ToString("N"));
 
+    private readonly SettingsManager _settings;
+
+    public DockPageTests()
+    {
+        this._settings = new SettingsManager(Path.Combine(this._directory, "settings.json"));
+    }
+
+    [Fact]
+    public void RetainedTemplateCommandsUseEditsAndRespectDeletion()
+    {
+        using var storage = new TimerStorage(this._directory);
+        using var timers = new TimerScheduler(storage);
+        var template = new TimerDefinition("Tea", TimeSpan.FromMinutes(4), true);
+        timers.AddTemplate(template);
+        var dock = DockItemFactory.CreateTimerTemplateItem(template, timers, this._settings);
+        var list = new TimerTemplateListItem(template, timers, this._settings);
+        var commands = new[]
+        {
+            new StartTimerCommand(template.Id, timers, true), Assert.IsType<StartTimerCommand>(dock.Command),
+            Assert.IsType<StartTimerCommand>(list.Command)
+        };
+
+        Assert.True(timers.TryUpdateTemplate(template with { Name = "Edited", Duration = TimeSpan.FromMinutes(7) }));
+        foreach (var command in commands)
+        {
+            command.Invoke();
+        }
+
+        Assert.Equal(3, timers.GetTimersSnapshot().Count);
+        Assert.All(timers.GetTimersSnapshot(), timer =>
+        {
+            Assert.Equal("Edited", timer.Name);
+            Assert.Equal(TimeSpan.FromMinutes(7), timer.Duration);
+        });
+        Assert.Single(timers.GetTemplatesSnapshot());
+
+        timers.RemoveTemplate(template.Id);
+        foreach (var command in commands)
+        {
+            command.Invoke();
+        }
+
+        Assert.Equal(3, timers.GetTimersSnapshot().Count);
+        Assert.Empty(timers.GetTemplatesSnapshot());
+    }
+
     [Fact]
     public void ProviderGroupsDockBandsByTypeAndNamesTheirPurpose()
     {
@@ -33,8 +79,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
 
         var bands = provider.GetDockBands()!;
         Assert.Equal(
@@ -81,8 +129,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
         var timer = timers.StartTimer(TimeSpan.FromMinutes(10), "Focus");
         var stopwatch = stopwatches.Create("Practice");
 
@@ -107,7 +157,8 @@ public sealed class DockPageTests : IDisposable
         Assert.Equal("Practice", stopwatchItem!.Title);
         Assert.Contains(stopwatchPage.GetItems(), item => item.Command is ShowCountdownWindowCommand);
 
-        using var timerDockPage = Assert.IsType<TimerDockPage>(provider.GetCommandItem(CommandIds.TimerDetail(timer.Id))?.Command);
+        using var timerDockPage
+            = Assert.IsType<TimerDockPage>(provider.GetCommandItem(CommandIds.TimerDetail(timer.Id))?.Command);
         using var stopwatchDockPage = Assert.IsType<StopwatchDockPage>(
             provider.GetCommandItem(CommandIds.StopwatchDetail(stopwatch.Id))?.Command);
         Assert.Contains(Assert.Single(timerDockPage.GetItems()).MoreCommands.OfType<ICommandContextItem>(),
@@ -128,8 +179,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
         var focus = timers.StartTimer(TimeSpan.FromMinutes(10), "Focus");
         timers.Pause(focus.Id);
         using var pinnedPage
@@ -199,8 +252,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
         var existing = stopwatches.CreateAndStart("Focus");
         using var pinnedPage
             = Assert.IsType<StopwatchDockPage>(
@@ -236,19 +291,19 @@ public sealed class DockPageTests : IDisposable
     {
         using var timerStorage = new TimerStorage(this._directory);
         using var timers = new TimerScheduler(timerStorage);
-        using var timerDock = new TimerDockPage(timers);
+        using var timerDock = new TimerDockPage(timers, this._settings, static _ => false);
         var timer = timers.StartTimer(TimeSpan.FromMinutes(8), "Tea");
         timers.Pause(timer.Id);
         timer.ElapsedBeforePause = TimeSpan.FromSeconds(31);
         var timerButton = Assert.Single(timerDock.GetItems());
         var clock = DurationParser.FormatCountdown(timer.Remaining,
-            TimerServices.Settings.ShouldShowTimerSeconds(timer.Remaining));
+            this._settings.ShouldShowTimerSeconds(timer.Remaining));
         Assert.Equal($"Paused · {clock}", timerButton.Title);
         Assert.Equal("Tea", timerButton.Subtitle);
 
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var stopwatchDock = new StopwatchDockPage(stopwatches);
+        using var stopwatchDock = new StopwatchDockPage(stopwatches, this._settings, static _ => false);
         var stopwatch = stopwatches.CreateAndStart("Focus");
         stopwatches.Pause(stopwatch.Id);
         stopwatch.ElapsedBeforePause = TimeSpan.FromSeconds(12);
@@ -258,13 +313,42 @@ public sealed class DockPageTests : IDisposable
     }
 
     [Fact]
+    public void PinnedTimerUsesTheIndexWindowActionAndCurrentDeletionSetting()
+    {
+        using var storage = new TimerStorage(this._directory);
+        using var scheduler = new TimerScheduler(storage);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10), "Tea");
+        Guid? opened = null;
+        using var index = new TimersIndexPage(scheduler, alarms, new RepeatLastTimerCommand(scheduler),
+            this._settings, id =>
+            {
+                opened = id;
+                return true;
+            });
+        using var dock = Assert.IsType<TimerDockPage>(index.GetTimerDockItem(timer.Id)?.Command);
+        var actions = Assert.Single(dock.GetItems()).MoreCommands.OfType<ICommandContextItem>().ToArray();
+        var show = Assert.Single(actions.Select(action => action.Command).OfType<ShowCountdownWindowCommand>());
+        Assert.Equal(CommandResultKind.Dismiss, show.Invoke().Kind);
+        Assert.Equal(timer.Id, opened);
+
+        var delete = Assert.Single(actions.Select(action => action.Command).OfType<DeletionConfirmationCommand>());
+        this._settings.Settings.Update("""{"jpsoftworks.timersextension.ConfirmDeletion":"true"}""");
+        Assert.IsType<ConfirmationArgs>(delete.Invoke().Args);
+        Assert.Same(timer, scheduler.TryGetTimer(timer.Id));
+    }
+
+    [Fact]
     public void TimerListDockAndDetailsExtendTheSameTimerAndKeepTheTemplateMenu()
     {
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
-        using var alarms = new AlarmService();
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
         var timer = scheduler.StartTimer(new TimerDefinition("Tea", TimeSpan.FromMinutes(4)), true);
-        using var index = new TimersIndexPage(scheduler, alarms, new RepeatLastTimerCommand(scheduler));
+        using var index = new TimersIndexPage(scheduler, alarms, new RepeatLastTimerCommand(scheduler),
+            this._settings, static _ => false);
         ((INotifyItemsChanged)index).ItemsChanged += (_, _) => { };
         var timerRow = Assert.Single(index.GetItems().OfType<TimerInstanceListItem>());
         Assert.Equal(
@@ -277,8 +361,8 @@ public sealed class DockPageTests : IDisposable
         Assert.IsAssignableFrom<InvokableCommand>(addFromList.Command).Invoke();
 
         scheduler.Pause(timer.Id);
-        using var dock = new TimerDockPage(scheduler, timer);
-        using var page = new TimerDetailPage(timer, scheduler);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false, timer);
+        using var page = new TimerDetailPage(timer, scheduler, this._settings, static _ => false);
         ((INotifyItemsChanged)page).ItemsChanged += (_, _) => { };
         var button = Assert.Single(dock.GetItems());
         string[] pausedMenu =
@@ -306,8 +390,10 @@ public sealed class DockPageTests : IDisposable
             MenuTitles(timerRow.MoreCommands));
         Assert.Equal([Strings.Action_StartAgain, Strings.Action_ShowCountdownWindow, Strings.Action_Delete],
             MenuTitles(page.GetItems()[0].MoreCommands));
-        Assert.Equal([Strings.Action_Restart, Strings.Action_ShowCountdownWindow, Strings.Action_Delete, "|",
-                Strings.Action_NewTimer, "Tea · 4 min"],
+        Assert.Equal([
+                Strings.Action_Restart, Strings.Action_ShowCountdownWindow, Strings.Action_Delete, "|",
+                Strings.Action_NewTimer, "Tea · 4 min"
+            ],
             MenuTitles(Assert.Single(dock.GetItems()).MoreCommands));
 
         static string[] MenuTitles(IContextItem[] menu) =>
@@ -322,7 +408,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10), "Focus");
-        using var dock = new TimerDockPage(scheduler);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false);
         var button = Assert.Single(dock.GetItems());
         var commands = button.MoreCommands;
         Assert.Equal("Focus", button.Subtitle);
@@ -357,7 +443,7 @@ public sealed class DockPageTests : IDisposable
         var timeout = TimeSpan.FromSeconds(5);
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
-        using var dock = new TimerDockPage(scheduler, showActive: true);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false, showActive: true);
         Assert.Equal(Strings.Action_NewTimer, Assert.Single(dock.GetItems()).Title);
 
         var focus = scheduler.StartTimer(TimeSpan.FromMinutes(10), "Focus");
@@ -371,7 +457,7 @@ public sealed class DockPageTests : IDisposable
             buttons.Select(item => item.Command?.Id));
         var pausedButton = Assert.Single(buttons, item => item.Command?.Id == CommandIds.TimerDetail(tea.Id));
         Assert.Equal(
-            $"Paused · Tea · {DurationParser.FormatCountdown(tea.Remaining, TimerServices.Settings.ShouldShowTimerSeconds(tea.Remaining))}",
+            $"Paused · Tea · {DurationParser.FormatCountdown(tea.Remaining, this._settings.ShouldShowTimerSeconds(tea.Remaining))}",
             pausedButton.Title);
         var resume = Assert.Single(pausedButton.MoreCommands.OfType<ICommandContextItem>(),
             item => item.Command?.Name == Strings.Action_Resume);
@@ -409,7 +495,7 @@ public sealed class DockPageTests : IDisposable
     {
         using var storage = new StopwatchStorage(this._directory);
         using var scheduler = new StopwatchScheduler(storage);
-        using var dock = new StopwatchDockPage(scheduler, showActive: true);
+        using var dock = new StopwatchDockPage(scheduler, this._settings, static _ => false, showActive: true);
         var first = scheduler.CreateAndStart("Focus");
         var tea = scheduler.CreateAndStart("Tea");
         scheduler.Pause(tea.Id);
@@ -457,8 +543,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
         var template = new TimerDefinition(name, TimeSpan.FromMinutes(4), true);
         timers.AddTemplate(template);
 
@@ -485,8 +573,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
 
         var command = Assert.IsType<EditTimerPage>(provider.GetCommand(EditTimerPage.PageId));
         var item = provider.GetCommandItem(command.Id);
@@ -503,8 +593,10 @@ public sealed class DockPageTests : IDisposable
         using var timers = new TimerScheduler(timerStorage);
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-        using var alarms = new AlarmService();
-        using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue);
+        using var provider
+            = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, this._settings, static () => null);
         timers.Initialize();
         stopwatches.Initialize();
         var reloads = 0;
@@ -529,7 +621,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         scheduler.StartTimer(TimeSpan.FromMinutes(10));
-        using var dock = new TimerDockPage(scheduler);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false);
         ((INotifyItemsChanged)dock).ItemsChanged += (_, _) => { };
 
         var reads = Task.Run(() =>
@@ -555,7 +647,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10));
-        using var dock = new TimerDockPage(scheduler);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false);
         ((INotifyItemsChanged)dock).ItemsChanged += (_, _) => { };
         var item = Assert.IsType<ListItem>(Assert.Single(dock.GetItems()));
         var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -606,7 +698,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(5), "Tea");
-        using var item = new TimerInstanceListItem(timer, scheduler);
+        using var item = new TimerInstanceListItem(timer, scheduler, this._settings, static _ => false);
         item.SetUIUpdatesEnabled(true);
 
         scheduler.Stop(timer.Id);
@@ -624,7 +716,8 @@ public sealed class DockPageTests : IDisposable
         using var stopwatchStorage = new StopwatchStorage(this._directory);
         using var stopwatchScheduler = new StopwatchScheduler(stopwatchStorage);
         var stopwatch = stopwatchScheduler.Create("Focus");
-        using var stopwatchRow = new StopwatchInstanceListItem(stopwatch, stopwatchScheduler);
+        using var stopwatchRow
+            = new StopwatchInstanceListItem(stopwatch, stopwatchScheduler, this._settings, static _ => false);
         var ready = Assert.Single(stopwatchRow.Tags);
         Assert.Equal(Strings.State_Ready, ready.Text);
         Assert.False(ready.Background.HasValue);
@@ -634,7 +727,7 @@ public sealed class DockPageTests : IDisposable
         using var timerStorage = new TimerStorage(this._directory);
         using var timerScheduler = new TimerScheduler(timerStorage);
         var timer = new TimerInstance { Duration = TimeSpan.FromMinutes(5) };
-        using var timerRow = new TimerInstanceListItem(timer, timerScheduler);
+        using var timerRow = new TimerInstanceListItem(timer, timerScheduler, this._settings, static _ => false);
         timerRow.SetUIUpdatesEnabled(true);
 
         stopwatchScheduler.Start(stopwatch.Id);
@@ -663,7 +756,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10));
-        using var item = new TimerInstanceListItem(timer, scheduler);
+        using var item = new TimerInstanceListItem(timer, scheduler, this._settings, static _ => false);
         item.SetUIUpdatesEnabled(true);
         var updatingActions = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseUpdate = new ManualResetEventSlim();
@@ -699,7 +792,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new StopwatchStorage(this._directory);
         using var scheduler = new StopwatchScheduler(storage);
         var stopwatch = scheduler.CreateAndStart("Task");
-        using var dock = new StopwatchDockPage(scheduler);
+        using var dock = new StopwatchDockPage(scheduler, this._settings, static _ => false);
         TypedEventHandler<object, IItemsChangedEventArgs> handler = (_, _) => { };
         ((INotifyItemsChanged)dock).ItemsChanged += handler;
         using var detail = Assert.IsType<StopwatchDetailPage>(dock.GetItems().Single().Command);
@@ -731,7 +824,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(35), "Focus");
-        using var detail = new TimerDetailPage(timer, scheduler);
+        using var detail = new TimerDetailPage(timer, scheduler, this._settings, static _ => false);
         var items = detail.GetItems();
         var summary = Assert.IsType<ListItem>(items[0]);
 
@@ -749,7 +842,7 @@ public sealed class DockPageTests : IDisposable
         Assert.Same(summary, detail.GetItems()[0]);
         Assert.Equal(
             LabelFormatter.FormatTimerListSubtitle(timer,
-                TimerServices.Settings.ShouldShowTimerSeconds(timer.Remaining)), summary.Subtitle);
+                this._settings.ShouldShowTimerSeconds(timer.Remaining)), summary.Subtitle);
         Assert.Contains(summary.MoreCommands.OfType<ICommandContextItem>(),
             action => action.Command?.Name == Strings.Action_Resume);
 
@@ -778,10 +871,10 @@ public sealed class DockPageTests : IDisposable
             var form = Assert.IsType<EditTimerForm>(Assert.Single(create.GetContent()));
             form.SubmitForm("""{"name":"Tea","duration":"5m","alarmSound":"silent","saveAsTemplate":"true"}""");
 
-            var timer = Assert.Single(scheduler.GetTimersSnapshot());
+            var timer = Assert.Single(scheduler.GetLiveTimers());
             timerId = timer.Id;
             Assert.Equal("silent", timer.AlarmSoundId);
-            using var detail = new TimerDetailPage(timer, scheduler);
+            using var detail = new TimerDetailPage(timer, scheduler, this._settings, static _ => false);
             ((INotifyItemsChanged)detail).ItemsChanged += (_, _) => { };
             var row = Assert.Single(detail.GetItems(), item => item.Title == Strings.Setting_AlarmSound_Title);
             Assert.Equal(Strings.AlarmSound_Silent, row.Subtitle);
@@ -813,7 +906,7 @@ public sealed class DockPageTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10), "Task");
-        using var dock = new TimerDockPage(scheduler);
+        using var dock = new TimerDockPage(scheduler, this._settings, static _ => false);
         TypedEventHandler<object, IItemsChangedEventArgs> handler = (_, _) => { };
         ((INotifyItemsChanged)dock).ItemsChanged += handler;
         using var detail = Assert.IsType<TimerDetailPage>(dock.GetItems().Single().Command);

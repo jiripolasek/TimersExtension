@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -37,6 +37,8 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
     private readonly Dictionary<Guid, TimerInstanceListItem> _timerItems = [];
 
     private readonly TimerScheduler _timerScheduler;
+    private readonly SettingsManager _settings;
+    private readonly Func<Guid, bool> _showWindow;
     private readonly ListItem _createTimerItem;
     private readonly ListItem _startFiveMinutesItem;
     private readonly TimerFallbackCommandItem _queryTimerCommandItem;
@@ -53,9 +55,13 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
     public TimersIndexPage(
         TimerScheduler timerScheduler,
         AlarmService alarmService,
-        InvokableCommand repeatLastTimerCommand)
+        InvokableCommand repeatLastTimerCommand,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         this._timerScheduler = timerScheduler;
+        this._settings = settings;
+        this._showWindow = showWindow;
         this._createTimerItem = new ListItem(new EditTimerPage(this._timerScheduler))
         {
             Title = Strings.Action_NewTimer, Icon = Icons.NewTimer
@@ -83,7 +89,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
             clearAllCommand,
             Strings.Confirm_ClearAllTimers_Title,
             Strings.Confirm_ClearAllTimers_Description,
-            () => TimerServices.Settings.ConfirmClearAll);
+            () => settings.ConfirmClearAll);
         this._createTimerItem.MoreCommands =
         [
             new CommandContextItem(repeatLastTimerCommand)
@@ -171,7 +177,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
 
     public override IListItem[] GetItems()
     {
-        var timers = this._timerScheduler.GetTimersSnapshot();
+        var timers = this._timerScheduler.GetLiveTimers();
         var templates = this._timerScheduler.GetTemplatesSnapshot();
         var query = this.SearchText.Trim();
 
@@ -254,7 +260,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
     }
 
     private void AddOverviewItems(
-        IReadOnlyList<TimerInstance> timers,
+        IReadOnlyList<IReadOnlyTimer> timers,
         IReadOnlyList<TimerDefinition> templates,
         List<IListItem> items)
     {
@@ -335,7 +341,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
         }
     }
 
-    private ListItem CreateClearFinishedItem(List<TimerInstance> timers)
+    private ListItem CreateClearFinishedItem(List<IReadOnlyTimer> timers)
     {
         var history = timers.Select(timer => (timer.Id, timer.State, timer.PausedAt)).ToArray();
         var clear = new AnonymousCommand(() =>
@@ -360,7 +366,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
             return null;
         }
 
-        return new CommandItem(new TimerDockPage(this._timerScheduler, timer));
+        return new CommandItem(new TimerDockPage(this._timerScheduler, this._settings, this._showWindow, timer));
     }
 
     internal ICommandItem? GetTemplateDockItem(Guid templateId)
@@ -372,18 +378,18 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
             return null;
         }
 
-        var item = DockItemFactory.CreateTimerTemplateItem(template, this._timerScheduler);
+        var item = DockItemFactory.CreateTimerTemplateItem(template, this._timerScheduler, this._settings);
         return new WrappedDockItem([item], CommandIds.TimerTemplate(template.Id), item.Title) { Icon = item.Icon };
     }
 
-    private TimerInstanceListItem GetOrCreateTimerItem(TimerInstance timer)
+    private TimerInstanceListItem GetOrCreateTimerItem(IReadOnlyTimer timer)
     {
         if (this._timerItems.TryGetValue(timer.Id, out var item))
         {
             return item;
         }
 
-        item = new TimerInstanceListItem(timer, this._timerScheduler);
+        item = new TimerInstanceListItem(timer, this._timerScheduler, this._settings, this._showWindow);
         item.SetUIUpdatesEnabled(this._uiUpdatesEnabled);
         this._timerItems[timer.Id] = item;
         return item;
@@ -396,7 +402,7 @@ internal sealed partial class TimersIndexPage : DynamicListPage, INotifyItemsCha
             return item;
         }
 
-        item = new TimerTemplateListItem(template, this._timerScheduler);
+        item = new TimerTemplateListItem(template, this._timerScheduler, this._settings);
         this._templateItems[template.Id] = item;
         return item;
     }

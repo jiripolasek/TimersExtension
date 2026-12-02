@@ -1,13 +1,14 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -27,6 +28,69 @@ public sealed class TimerSchedulerTests : IDisposable
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "JPSoftworks.TimersExtension.Tests",
         Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void DisposedSchedulersRejectChangesToTheirInitializedState()
+    {
+        using var timerStorage = new TimerStorage(this._directory);
+        using var timers = new TimerScheduler(timerStorage);
+        using var stopwatchStorage = new StopwatchStorage(this._directory);
+        using var stopwatches = new StopwatchScheduler(stopwatchStorage);
+        var timer = timers.StartTimer(TimeSpan.FromHours(1));
+        var stopwatch = stopwatches.CreateAndStart();
+
+        timers.Dispose();
+        stopwatches.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => timers.StartTimer(TimeSpan.FromHours(1)));
+        Assert.Throws<ObjectDisposedException>(() => timers.Pause(timer.Id));
+        Assert.Throws<ObjectDisposedException>(() => timers.RemoveTemplate(Guid.Empty));
+        Assert.Throws<ObjectDisposedException>(() => stopwatches.Create());
+        Assert.Throws<ObjectDisposedException>(() => stopwatches.RecordLap(stopwatch.Id));
+        Assert.Equal(TimerState.Running, Assert.Single(timers.GetTimersSnapshot()).State);
+        Assert.Empty(Assert.Single(stopwatches.GetStopwatchesSnapshot()).Laps);
+    }
+
+    [Fact]
+    public void DisposingDuringInitializationPreventsThePendingMutation()
+    {
+        using var storage = new TimerStorage(this._directory);
+        using var scheduler = new TimerScheduler(storage);
+        scheduler.TimersChanged += (_, _) => scheduler.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => scheduler.StartTimer(TimeSpan.FromHours(1)));
+        Assert.Empty(scheduler.GetTimersSnapshot());
+    }
+
+    [Fact]
+    public void SnapshotsHoldTheCapturedStateWhileLiveItemsKeepUpdating()
+    {
+        using var timerStorage = new TimerStorage(this._directory);
+        using var timers = new TimerScheduler(timerStorage);
+        using var stopwatchStorage = new StopwatchStorage(this._directory);
+        using var stopwatches = new StopwatchScheduler(stopwatchStorage);
+        var timer = timers.StartTimer(TimeSpan.FromHours(1));
+        var stopwatch = stopwatches.CreateAndStart();
+        var liveTimer = Assert.Single(timers.GetLiveTimers());
+        var liveStopwatch = Assert.Single(stopwatches.GetLiveStopwatches());
+        var timerSnapshot = Assert.Single(timers.GetTimersSnapshot());
+        var stopwatchSnapshot = Assert.Single(stopwatches.GetStopwatchesSnapshot());
+        var remaining = timerSnapshot.Remaining;
+        var elapsed = stopwatchSnapshot.Elapsed;
+
+        timers.Pause(timer.Id);
+        stopwatches.RecordLap(stopwatch.Id);
+        stopwatches.Pause(stopwatch.Id);
+
+        Assert.Equal(TimerState.Paused, liveTimer.State);
+        Assert.Equal(StopwatchState.Paused, liveStopwatch.State);
+        Assert.Single(liveStopwatch.Laps);
+        Assert.Equal(TimerState.Running, timerSnapshot.State);
+        Assert.Equal(remaining, timerSnapshot.Remaining);
+        Assert.Equal(StopwatchState.Running, stopwatchSnapshot.State);
+        Assert.Equal(elapsed, stopwatchSnapshot.Elapsed);
+        Assert.Empty(stopwatchSnapshot.Laps);
+    }
 
     [Theory]
     [InlineData(-1)]
@@ -51,6 +115,65 @@ public sealed class TimerSchedulerTests : IDisposable
 
         Assert.NotNull(command.Invoke());
         Assert.Empty(scheduler.GetTimersSnapshot());
+    }
+
+    [Fact]
+    public void StartingAndSavingATemplateObservesTheFailedWrite()
+    {
+        var path = Path.Combine(this._directory, "templates.json.tmp");
+        Exception? unobserved = null;
+
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            foreach (var error in args.Exception.Flatten().InnerExceptions)
+            {
+                if (error is IOException && error.Message.Contains(path, StringComparison.OrdinalIgnoreCase))
+                {
+                    unobserved = error;
+                    args.SetObserved();
+                }
+            }
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            StartWithLockedTemplate();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.Null(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void StartWithLockedTemplate()
+        {
+            using var storage = new TimerStorage(this._directory);
+            using var scheduler = new TimerScheduler(storage);
+            using var fileLock = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            scheduler.StartTimer(new TimerDefinition("Tea", TimeSpan.FromMinutes(5)), true);
+            var failure = Assert.Throws<AggregateException>(storage.Dispose).GetBaseException();
+            Assert.IsAssignableFrom<IOException>(failure);
+            Assert.Contains(path, failure.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Theory]
+    [InlineData("timers.json")]
+    [InlineData("templates.json")]
+    public async Task StartingATemplateWithSaveConfirmationReportsEitherWriteFailure(string fileName)
+    {
+        using var storage = new TimerStorage(this._directory);
+        using var scheduler = new TimerScheduler(storage);
+        using var fileLock = File.Open(Path.Combine(this._directory, fileName + ".tmp"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None);
+        scheduler.StartTimerSnapshot(new TimerDefinition("Tea", TimeSpan.FromMinutes(5), true), out var saved);
+
+        await Assert.ThrowsAnyAsync<IOException>(() => saved);
+        Assert.Throws<AggregateException>(storage.Dispose);
     }
 
     [Fact]
@@ -163,12 +286,14 @@ public sealed class TimerSchedulerTests : IDisposable
     {
         var timer = new TimerInstance
         {
-            Duration = TimeSpan.FromMinutes(5), State = TimerState.Running, AlarmSoundId = "silent",
+            Duration = TimeSpan.FromMinutes(5),
+            State = TimerState.Running,
+            AlarmSoundId = "silent",
             StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5 - minutesOverdue)
         };
         using (var seed = new TimerStorage(this._directory))
         {
-            seed.SaveTimers([timer]);
+            await seed.SaveTimers([timer]);
         }
 
         using var storage = new TimerStorage(this._directory);
@@ -179,7 +304,8 @@ public sealed class TimerSchedulerTests : IDisposable
         using var stopwatches = new StopwatchScheduler(stopwatchStorage);
         var shown = new List<Guid>();
         Action<Guid>? dismiss = null;
-        using var alarms = new AlarmService(toast =>
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue, toast =>
         {
             var id = Guid.Parse(toast.Tag);
             shown.Add(id);
@@ -190,9 +316,12 @@ public sealed class TimerSchedulerTests : IDisposable
             dismiss = alarms.DismissAlarm;
         }
 
-        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
-        using var first = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms);
-        using var second = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms);
+        var settings = new SettingsManager(Path.Combine(this._directory, "settings.json"));
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, settings);
+        using var first
+            = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms, settings, static () => null);
+        using var second
+            = new TimersExtensionCommandsProvider(scheduler, stopwatches, alarms, settings, static () => null);
         scheduler.Initialize();
 
         var firstAlarm = Assert.Single(shown);
@@ -223,8 +352,11 @@ public sealed class TimerSchedulerTests : IDisposable
         using var scheduler = new TimerScheduler(storage);
         scheduler.Initialize();
         var shown = new HashSet<Guid>();
-        using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id));
-        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue, toast => shown.Add(Guid.Parse(toast.Tag)),
+            id => shown.Remove(id));
+        var settings = new SettingsManager(Path.Combine(this._directory, "settings.json"));
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, settings);
         var firstAlarm = AlarmRequest.FromTimer(first, isSilent: true);
         var secondAlarm = AlarmRequest.FromTimer(second, isSilent: true);
         alarms.ShowAlarm(firstAlarm);
@@ -285,12 +417,14 @@ public sealed class TimerSchedulerTests : IDisposable
         using var storage = new TimerStorage(this._directory);
         using var scheduler = new TimerScheduler(storage);
         var shown = new HashSet<Guid>();
-        using var alarms = new AlarmService(toast =>
+        using var dispatcher = new ExtensionDispatcher();
+        using var alarms = new AlarmService(dispatcher.Queue, toast =>
         {
             scheduler.Restart(overdue.Id);
             shown.Add(Guid.Parse(toast.Tag));
         }, id => shown.Remove(id));
-        using var subscription = new TimerAlarmSubscription(scheduler, alarms, TimerServices.Settings);
+        var settings = new SettingsManager(Path.Combine(this._directory, "settings.json"));
+        using var subscription = new TimerAlarmSubscription(scheduler, alarms, settings);
 
         scheduler.Initialize();
 
@@ -336,14 +470,14 @@ public sealed class TimerSchedulerTests : IDisposable
         using var restoredStorage = new TimerStorage(this._directory);
         using var restored = new TimerScheduler(restoredStorage);
         restored.Initialize();
-        var restoredTimer = Assert.Single(restored.GetTimersSnapshot());
+        var restoredTimer = Assert.Single(restored.GetLiveTimers());
         Assert.Equal(id, restoredTimer.Id);
         Assert.Equal(remaining, restoredTimer.Remaining);
         Assert.False(restored.TryExtend(id, TimeSpan.MaxValue));
         Assert.Equal(remaining, restoredTimer.Remaining);
         restored.Restart(id);
         Assert.Equal(original, restoredTimer.CountdownDuration);
-        Assert.Null(restoredTimer.RunDuration);
+        Assert.Null(restored.GetTimerSnapshot(id)!.RunDuration);
         restored.Stop(id);
         Assert.False(restored.TryExtend(id, extra));
     }
@@ -391,7 +525,7 @@ public sealed class TimerSchedulerTests : IDisposable
         Assert.True(clock.Fire());
         Assert.Equal(0, completions);
         Assert.Equal(timer.StartedAt + extra, timer.ExpectedEnd);
-        Assert.Same(timer, Assert.Single(scheduler.GetTimersSnapshot()));
+        Assert.Same(timer, Assert.Single(scheduler.GetLiveTimers()));
     }
 
     [Fact]
@@ -405,7 +539,7 @@ public sealed class TimerSchedulerTests : IDisposable
         };
         using (var seed = new TimerStorage(this._directory))
         {
-            seed.SaveTimers([timer]);
+            await seed.SaveTimers([timer]);
         }
 
         using var storage = new TimerStorage(this._directory);
@@ -416,7 +550,7 @@ public sealed class TimerSchedulerTests : IDisposable
         scheduler.TimerFinished += (_, completion) => alarms.Add(completion);
         scheduler.Initialize();
         var oldAlarm = AlarmRequest.FromTimer(Assert.Single(alarms));
-        var item = Assert.Single(scheduler.GetTimersSnapshot());
+        var item = Assert.IsType<TimerInstance>(Assert.Single(scheduler.GetLiveTimers()));
         Assert.True(scheduler.TryExtend(item.Id, extra));
         Assert.False(scheduler.IsCurrentCompletion(item.Id, oldAlarm.FinishedAt));
         var deadline = item.ExpectedEnd;
@@ -451,7 +585,7 @@ public sealed class TimerSchedulerTests : IDisposable
         var snooze = AlarmService.SnoozeDuration;
         using (var seed = new TimerStorage(this._directory))
         {
-            seed.SaveTimers([original]);
+            await seed.SaveTimers([original]);
         }
 
         DateTimeOffset? snoozeEnds;
@@ -459,12 +593,12 @@ public sealed class TimerSchedulerTests : IDisposable
         using (var scheduler = new TimerScheduler(storage))
         {
             scheduler.Initialize();
-            var focus = Assert.Single(scheduler.GetTimersSnapshot());
+            var focus = Assert.IsType<TimerInstance>(Assert.Single(scheduler.GetLiveTimers()));
             var request = AlarmRequest.FromTimer(focus);
             var snoozeAction = request.ToResult(AlarmClosedKind.Snooze);
             scheduler.HandleAlarmClosed(snoozeAction);
 
-            Assert.Same(focus, Assert.Single(scheduler.GetTimersSnapshot()));
+            Assert.Same(focus, Assert.Single(scheduler.GetLiveTimers()));
             Assert.Equal(TimerState.Running, focus.State);
             Assert.Equal(original.Duration, focus.Duration);
             Assert.Equal(snooze, focus.CountdownDuration);
@@ -483,7 +617,7 @@ public sealed class TimerSchedulerTests : IDisposable
         restartedScheduler.TimerFinished += (_, args) => finished.TrySetResult(args);
         restartedScheduler.Initialize();
 
-        var restored = Assert.Single(restartedScheduler.GetTimersSnapshot());
+        var restored = Assert.IsType<TimerInstance>(Assert.Single(restartedScheduler.GetLiveTimers()));
         Assert.Equal(original.Id, restored.Id);
         Assert.Equal(snooze, restored.CountdownDuration);
         Assert.Equal(snoozeEnds, restored.ExpectedEnd);
@@ -500,7 +634,7 @@ public sealed class TimerSchedulerTests : IDisposable
 
         restartedScheduler.HandleAlarmClosed(snoozeRequest.ToResult(AlarmClosedKind.Restart));
 
-        Assert.Same(restored, Assert.Single(restartedScheduler.GetTimersSnapshot()));
+        Assert.Same(restored, Assert.Single(restartedScheduler.GetLiveTimers()));
         Assert.Equal(TimerState.Running, restored.State);
         Assert.Equal(original.Duration, restored.CountdownDuration);
         Assert.Equal(restored.StartedAt + original.Duration, restored.ExpectedEnd);
@@ -789,7 +923,7 @@ public sealed class TimerSchedulerTests : IDisposable
         if (restoreFromStorage)
         {
             using var originalStorage = new TimerStorage(this._directory);
-            originalStorage.SaveTimers([
+            await originalStorage.SaveTimers([
                 new TimerInstance
                 {
                     Name = "Long timer",
@@ -807,7 +941,7 @@ public sealed class TimerSchedulerTests : IDisposable
         scheduler.TimerFinished += (_, args) => finished.TrySetResult(args.Timer);
         scheduler.Initialize();
         var timer = restoreFromStorage
-            ? Assert.Single(scheduler.GetTimersSnapshot())
+            ? Assert.IsType<TimerInstance>(Assert.Single(scheduler.GetLiveTimers()))
             : scheduler.StartTimer(TimeSpan.FromDays(50), "Long timer");
 
         var firstWait = await delays.NextAsync();
@@ -952,9 +1086,23 @@ public sealed class TimerSchedulerTests : IDisposable
         public Task<DelayRequest> NextAsync() => this._requests.Reader.ReadAsync().AsTask().WaitAsync(TestTimeout);
     }
 
-    private sealed record DelayRequest(TimeSpan Duration, CancellationToken Token)
+    private sealed record DelayRequest
     {
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Returned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TimeSpan Duration { get; }
+        public CancellationToken Token { get; }
+
+        public DelayRequest(TimeSpan Duration, CancellationToken Token)
+        {
+            this.Duration = Duration;
+            this.Token = Token;
+        }
+
+        public void Deconstruct(out TimeSpan Duration, out CancellationToken Token)
+        {
+            Duration = this.Duration;
+            Token = this.Token;
+        }
     }
 }

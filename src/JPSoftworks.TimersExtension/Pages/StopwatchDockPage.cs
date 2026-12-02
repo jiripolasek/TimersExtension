@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -44,7 +44,7 @@ internal sealed partial class StopwatchDockPage : ListPage, INotifyItemsChanged,
     private readonly Lock _gate = new();
     private readonly NotificationQueue _notifications;
     private readonly ListItem _createStopwatchItem;
-    private readonly DockItemCache<StopwatchInstance, (StopwatchState State, string Name)> _items;
+    private readonly DockItemCache<IReadOnlyStopwatch, (StopwatchState State, string Name)> _items;
     private readonly Guid? _pinnedStopwatchId;
     private readonly bool _showActive;
     private int _subscriberCount;
@@ -52,20 +52,27 @@ internal sealed partial class StopwatchDockPage : ListPage, INotifyItemsChanged,
     private bool _refreshing;
     private bool _disposed;
 
-    public StopwatchDockPage(StopwatchScheduler scheduler, StopwatchInstance? stopwatch = null, bool showActive = false)
+    public StopwatchDockPage(
+        StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
+        IReadOnlyStopwatch? stopwatch = null,
+        bool showActive = false)
     {
         this._scheduler = scheduler;
         this._pinnedStopwatchId = stopwatch?.Id;
         this._showActive = showActive;
         var nameInTitle = showActive || stopwatch is not null;
         this._notifications = new NotificationQueue(this._gate);
-        this._items = new DockItemCache<StopwatchInstance, (StopwatchState State, string Name)>(this._gate,
+        this._items = new DockItemCache<IReadOnlyStopwatch, (StopwatchState State, string Name)>(this._gate,
             this._notifications,
             static model => model.Id,
             static model => (model.State, model.Name),
-            (model, state) => DockItemFactory.CreateStopwatchItem(model, state.State, this._scheduler, nameInTitle),
+            (model, state) =>
+                DockItemFactory.CreateStopwatchItem(model, state.State, this._scheduler, settings, showWindow,
+                    nameInTitle),
             (item, model, state, updateCommands) => DockItemFactory.UpdateStopwatchItem(item, model, state.State,
-                this._scheduler, updateCommands, nameInTitle));
+                this._scheduler, settings, showWindow, updateCommands, nameInTitle));
         this._refreshTimer = new Timer(this.RefreshCallback, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         this._createStopwatchItem = DockItemFactory.CreateCreateStopwatchItem(this._scheduler);
         if (stopwatch is not null)
@@ -155,14 +162,14 @@ internal sealed partial class StopwatchDockPage : ListPage, INotifyItemsChanged,
         return changed;
     }
 
-    private StopwatchInstance[] GetVisibleStopwatches()
+    private IReadOnlyStopwatch[] GetVisibleStopwatches()
     {
         if (this._pinnedStopwatchId is { } stopwatchId)
         {
             return this._scheduler.TryGetStopwatch(stopwatchId) is { } stopwatch ? [stopwatch] : [];
         }
 
-        var active = this._scheduler.GetStopwatchesSnapshot()
+        var active = this._scheduler.GetLiveStopwatches()
             .Where(static stopwatch => stopwatch.State is StopwatchState.Running or StopwatchState.Paused);
         return this._showActive
             ? active.OrderBy(static stopwatch => stopwatch.CreatedAt).ThenBy(static stopwatch => stopwatch.Id).ToArray()

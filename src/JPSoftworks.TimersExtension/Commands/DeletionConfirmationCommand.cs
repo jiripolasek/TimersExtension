@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 namespace JPSoftworks.TimersExtension.Commands;
@@ -17,12 +17,12 @@ internal sealed partial class DeletionConfirmationCommand : InvokableCommand
         InvokableCommand primaryCommand,
         string title,
         string description,
-        Func<bool>? shouldConfirm = null)
+        Func<bool> shouldConfirm)
     {
         this._primaryCommand = primaryCommand;
         this._title = title;
         this._description = description;
-        this._shouldConfirm = shouldConfirm ?? (() => TimerServices.Settings.ConfirmDeletion);
+        this._shouldConfirm = shouldConfirm;
         this.Name = primaryCommand.Name;
         this.Icon = primaryCommand.Icon;
     }

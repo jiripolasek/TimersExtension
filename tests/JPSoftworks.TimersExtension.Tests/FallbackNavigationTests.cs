@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Collections.Generic;
@@ -89,7 +89,11 @@ public sealed class FallbackNavigationTests
     [InlineData("tea at work 5", "tea at work", 5, "en-US")]
     [InlineData("Room 5a 会議５m", "Room 5a 会議", 5, "ja-JP")]
     [InlineData("会議５m Room 5a", "会議 Room 5a", 5, "ja-JP")]
-    public void TimerFallbackDismissesAfterStartingTimer(string query, string expectedName, int minutes, string uiLocale)
+    public void TimerFallbackDismissesAfterStartingTimer(
+        string query,
+        string expectedName,
+        int minutes,
+        string uiLocale)
     {
         var directory = CreateTemporaryDirectory();
         var originalUiCulture = CultureInfo.CurrentUICulture;
@@ -357,8 +361,11 @@ public sealed class FallbackNavigationTests
             using var timers = new TimerScheduler(storage);
             using var stopwatchStorage = new StopwatchStorage(directory);
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-            using var alarms = new AlarmService();
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
             var tea = new TimerDefinition("Tea", TimeSpan.FromMinutes(4), true);
             var focus = new TimerDefinition("Focus", TimeSpan.FromMinutes(25), true);
             timers.AddTemplate(tea);
@@ -424,8 +431,11 @@ public sealed class FallbackNavigationTests
             using var timers = new TimerScheduler(storage);
             using var stopwatchStorage = new StopwatchStorage(directory);
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-            using var alarms = new AlarmService();
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
 
             var item = Assert.Single(provider.TopLevelCommands(), item => item.Title == Strings.Action_StartStopwatch);
             Assert.Same(Icons.NewStopwatch, item.Icon);
@@ -478,8 +488,11 @@ public sealed class FallbackNavigationTests
             using var timers = new TimerScheduler(storage);
             using var stopwatchStorage = new StopwatchStorage(directory);
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-            using var alarms = new AlarmService();
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
             var item = Assert.IsType<CommandItem>(provider.GetCommandItem(CommandIds.TimerRepeatLast));
             var updates = new List<string>();
             item.PropChanged += (_, args) =>
@@ -554,17 +567,21 @@ public sealed class FallbackNavigationTests
             using var stopwatchStorage = new StopwatchStorage(directory);
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
             var shown = new HashSet<Guid>();
-            using var alarms = new AlarmService(toast => shown.Add(Guid.Parse(toast.Tag)), id => shown.Remove(id));
-            using var subscription = new TimerAlarmSubscription(timers, alarms, TimerServices.Settings);
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue, toast => shown.Add(Guid.Parse(toast.Tag)),
+                id => shown.Remove(id));
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var subscription = new TimerAlarmSubscription(timers, alarms, settings);
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
             var targetAlarm = AlarmRequest.FromTimer(target, isSilent: true);
             var otherAlarm = AlarmRequest.FromTimer(other, AlarmSoundCatalog.GetSoundUri("aurora.wav"), 0);
             alarms.ShowAlarm(targetAlarm);
 
             var restoredTarget = Assert.IsType<TimerInstance>(timers.TryGetTimer(target.Id));
-            using var row = new TimerInstanceListItem(restoredTarget, timers);
-            using var dock = new TimerDockPage(timers, restoredTarget);
-            using var detail = new TimerDetailPage(restoredTarget, timers);
+            using var row = new TimerInstanceListItem(restoredTarget, timers, settings, static _ => false);
+            using var dock = new TimerDockPage(timers, settings, static _ => false, restoredTarget);
+            using var detail = new TimerDetailPage(restoredTarget, timers, settings, static _ => false);
             var restart = surface switch
             {
                 "list" => GetMenuCommand(row, Strings.Action_StartAgain),
@@ -599,8 +616,11 @@ public sealed class FallbackNavigationTests
             using var timers = new TimerScheduler(storage);
             using var stopwatchStorage = new StopwatchStorage(directory);
             using var stopwatches = new StopwatchScheduler(stopwatchStorage);
-            using var alarms = new AlarmService();
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
 
             var item = Assert.IsType<CommandItem>(Assert.Single(provider.TopLevelCommands(),
                 item => item.Title == "Stop next timer"));
@@ -681,7 +701,8 @@ public sealed class FallbackNavigationTests
             var ringing = AlarmRequest.FromTimer(timer, AlarmSoundCatalog.GetSoundUri("aurora.wav"), 0);
             DismissRingingTimerCommand? dismiss = null;
             CommandResult? dismissedDuringDelivery = null;
-            using var alarms = new AlarmService(toast =>
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarms = new AlarmService(dispatcher.Queue, toast =>
             {
                 var alarmId = Guid.Parse(toast.Tag);
                 if (alarmId == ringing.AlarmId && dismissDuringDelivery)
@@ -691,7 +712,9 @@ public sealed class FallbackNavigationTests
 
                 shown.Add(alarmId);
             }, id => shown.Remove(id));
-            using var provider = new TimersExtensionCommandsProvider(timers, stopwatches, alarms);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var provider
+                = new TimersExtensionCommandsProvider(timers, stopwatches, alarms, settings, static () => null);
             var item = Assert.IsType<CommandItem>(Assert.Single(provider.TopLevelCommands(),
                 item => item.Title == "Dismiss ringing timer"));
             dismiss = Assert.IsType<DismissRingingTimerCommand>(item.Command);

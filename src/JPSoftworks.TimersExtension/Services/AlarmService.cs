@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Diagnostics;
@@ -22,27 +22,19 @@ namespace JPSoftworks.TimersExtension.Services;
 
 public sealed partial class AlarmService : IAsyncDisposable, IDisposable
 {
-    internal const int DefaultAlarmRingSeconds = 10;
+    public event Action<AlarmResult>? AlarmClosed;
+    internal event EventHandler? RingingAlarmChanged;
+    internal const int DefaultAlarmRingSeconds = 30;
     private static readonly TimeSpan MinimumReminderDelay = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan MaximumReminderDelay = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ReminderRingDuration = TimeSpan.FromSeconds(5);
 
-    private enum RingPhase
-    {
-        InitialRing,
-        Quiet,
-        Reminder
-    }
-
-    public event Action<AlarmResult>? AlarmClosed;
-    internal event EventHandler? RingingAlarmChanged;
-
-    private readonly DispatcherQueueController _dispatcherController;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly Action<ToastNotification> _showToast;
     private readonly Action<Guid> _removeToast;
     private readonly TimeProvider _timeProvider;
     private readonly Lock _gate = new();
+    private readonly TaskCompletionSource _playersStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Dictionary<Guid, AlarmRequest> _requests = [];
     private MediaPlayer? _player;
     private MediaPlayer? _previewPlayer;
@@ -53,32 +45,34 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
     public static TimeSpan SnoozeDuration { get; } = TimeSpan.FromMinutes(5);
 
     public bool IsPlaying => this._isPlaying;
-    internal DispatcherQueue DispatcherQueue => this._dispatcherQueue;
 
-    public AlarmService()
-        : this(static toast => ToastNotificationManager.CreateToastNotifier().Show(toast),
+    public AlarmService(DispatcherQueue dispatcher)
+        : this(dispatcher, static toast => ToastNotificationManager.CreateToastNotifier().Show(toast),
             static id => ToastNotificationManager.History.Remove(id.ToString(), "timers"))
     {
     }
 
-    internal AlarmService(Action<ToastNotification> showToast, Action<Guid> removeToast, TimeProvider? timeProvider = null)
+    internal AlarmService(
+        DispatcherQueue dispatcher,
+        Action<ToastNotification> showToast,
+        Action<Guid> removeToast,
+        TimeProvider? timeProvider = null)
     {
         this._showToast = showToast;
         this._removeToast = removeToast;
         this._timeProvider = timeProvider ?? TimeProvider.System;
-        this._dispatcherController = DispatcherQueueController.CreateOnDedicatedThread();
-        this._dispatcherQueue = this._dispatcherController.DispatcherQueue;
+        this._dispatcherQueue = dispatcher;
     }
 
-    public void ShowAlarm(AlarmRequest request) => this.ShowAlarm(request, TimeSpan.FromSeconds(DefaultAlarmRingSeconds));
+    public void ShowAlarm(AlarmRequest request) =>
+        this.ShowAlarm(request, TimeSpan.FromSeconds(DefaultAlarmRingSeconds));
 
     internal void ShowAlarm(AlarmRequest request, TimeSpan? initialRingDuration)
     {
-        ObjectDisposedException.ThrowIf(this._disposed, this);
-
-        if (!request.IsMissed)
+        lock (this._gate)
         {
-            lock (this._gate)
+            ObjectDisposedException.ThrowIf(this._disposed, this);
+            if (!request.IsMissed)
             {
                 if (!this._requests.TryAdd(request.AlarmId, request))
                 {
@@ -91,11 +85,11 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
                     this.QueueAlarmAudio(request, initialRingDuration);
                 }
             }
+        }
 
-            if (!request.IsSilent)
-            {
-                NotificationQueue.Raise(this.RingingAlarmChanged, this);
-            }
+        if (!request.IsMissed && !request.IsSilent)
+        {
+            NotificationQueue.Raise(this.RingingAlarmChanged, this);
         }
 
         this.ShowToast(request);
@@ -110,7 +104,7 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
             lock (this._gate)
             {
                 if (this._disposed || this._currentAudioAlarmId != request.AlarmId
-                    || !this._requests.ContainsKey(request.AlarmId))
+                                   || !this._requests.ContainsKey(request.AlarmId))
                 {
                     return;
                 }
@@ -120,8 +114,7 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
 
                 this._player = new MediaPlayer
                 {
-                    IsLoopingEnabled = true,
-                    Volume = Math.Clamp(request.Volume, 0.0, 1.0)
+                    IsLoopingEnabled = true, Volume = Math.Clamp(request.Volume, 0.0, 1.0)
                 };
 
                 if (initialRingDuration is not null)
@@ -193,10 +186,9 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
 
     public void PreviewSound(string soundUri, double volume = 1.0)
     {
-        ObjectDisposedException.ThrowIf(this._disposed, this);
-
         lock (this._gate)
         {
+            ObjectDisposedException.ThrowIf(this._disposed, this);
             if (this._currentAudioAlarmId is not null)
             {
                 return;
@@ -205,6 +197,14 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
 
         this._dispatcherQueue.TryEnqueue(() =>
         {
+            lock (this._gate)
+            {
+                if (this._disposed || this._currentAudioAlarmId is not null)
+                {
+                    return;
+                }
+            }
+
             this.StopPreviewPlayerCore();
 
             this._previewPlayer = new MediaPlayer
@@ -446,7 +446,7 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         }
     }
 
-    internal bool TryDismissRingingAlarm() => this.TryDismissTimerAlarm(null, ringingOnly: true) is not null;
+    internal bool TryDismissRingingAlarm() => this.TryDismissTimerAlarm(null, true) is not null;
 
     internal AlarmRequest? TryDismissTimerAlarm(Guid? timerId, bool ringingOnly = false)
     {
@@ -544,35 +544,64 @@ public sealed partial class AlarmService : IAsyncDisposable, IDisposable
         return request?.ToResult(kind) ?? new AlarmResult(Guid.Empty, TimeSpan.Zero, kind);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (this._disposed) return;
-        this._disposed = true;
-
+        var onDispatcher = this._dispatcherQueue.HasThreadAccess;
         lock (this._gate)
         {
-            this._currentAudioAlarmId = null;
-            this._requests.Clear();
+            if (!this._disposed)
+            {
+                this._disposed = true;
+                this._currentAudioAlarmId = null;
+                this._requests.Clear();
+                if (!onDispatcher && !this._dispatcherQueue.TryEnqueue(this.ReleasePlayers))
+                {
+                    this._playersStopped.SetException(new InvalidOperationException(
+                        "The dispatcher shut down before the alarm players were released."));
+                }
+            }
         }
 
-        this._dispatcherQueue.TryEnqueue(this.StopPlayerCore);
-        this._dispatcherQueue.TryEnqueue(this.StopPreviewPlayerCore);
-        await this._dispatcherController.ShutdownQueueAsync();
+        if (onDispatcher && !this._playersStopped.Task.IsCompleted)
+        {
+            this.ReleasePlayers();
+        }
+
+        return new ValueTask(this._playersStopped.Task);
     }
 
-    public void Dispose()
+    private void ReleasePlayers()
     {
-        if (this._disposed) return;
-        this._disposed = true;
-
-        lock (this._gate)
+        if (this._playersStopped.Task.IsCompleted)
         {
-            this._currentAudioAlarmId = null;
-            this._requests.Clear();
+            return;
         }
 
-        this._dispatcherQueue.TryEnqueue(this.StopPlayerCore);
-        this._dispatcherQueue.TryEnqueue(this.StopPreviewPlayerCore);
-        this._dispatcherController.ShutdownQueueAsync().AsTask().GetAwaiter().GetResult();
+        try
+        {
+            try
+            {
+                this.StopPlayerCore();
+            }
+            finally
+            {
+                this.StopPreviewPlayerCore();
+            }
+
+            this._playersStopped.SetResult();
+        }
+        catch (Exception ex)
+        {
+            this._playersStopped.SetException(ex);
+        }
+    }
+
+    public void Dispose() => this.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    private enum RingPhase
+    {
+        InitialRing,
+        Quiet,
+        Reminder
     }
 }

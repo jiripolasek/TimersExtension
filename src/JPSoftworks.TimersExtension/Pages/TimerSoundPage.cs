@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -13,11 +13,10 @@ namespace JPSoftworks.TimersExtension.Pages;
 
 internal sealed partial class TimerSoundPage : ListPage
 {
-    private static readonly IconInfo SelectedIcon = new("\uE73E");
-    private readonly TimerInstance _timer;
+    private readonly IReadOnlyTimer _timer;
     private readonly TimerScheduler _scheduler;
 
-    public TimerSoundPage(TimerInstance timer, TimerScheduler scheduler)
+    public TimerSoundPage(IReadOnlyTimer timer, TimerScheduler scheduler)
     {
         this._timer = timer;
         this._scheduler = scheduler;
@@ -38,7 +37,7 @@ internal sealed partial class TimerSoundPage : ListPage
             var item = new ListItem(command) { Title = choice.Name };
             if (choice.Id == selectedId)
             {
-                item.Icon = SelectedIcon;
+                item.Icon = Icons.Selected;
             }
 
             return item;

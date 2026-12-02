@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Diagnostics;
@@ -24,8 +24,11 @@ internal sealed partial class TimerCliServer : IDisposable
     private readonly AlarmService _alarms;
 
     public TimerCliServer(
-        TimerScheduler timers, StopwatchScheduler stopwatches, AlarmService alarms,
-        string pipeName = TimerCliProtocol.PipeName, TimeProvider? timeProvider = null)
+        TimerScheduler timers,
+        StopwatchScheduler stopwatches,
+        AlarmService alarms,
+        string pipeName = TimerCliProtocol.PipeName,
+        TimeProvider? timeProvider = null)
     {
         this._timers = timers;
         this._stopwatches = stopwatches;
@@ -44,9 +47,10 @@ internal sealed partial class TimerCliServer : IDisposable
                 {
                     await this.ListenOnPipeAsync(pipeName, stopping).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (!stopping.IsCancellationRequested)
                 {
-                    Trace.TraceWarning("Could not host the timer CLI pipe. Retrying: {0}", ex.Message);
+                    // Any failure here must not end the listener, or every later CLI call fails until restart.
+                    Trace.TraceWarning("Could not host the timer CLI pipe. Retrying: {0}", ex);
                     await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, stopping).ConfigureAwait(false);
                 }
             }
@@ -72,14 +76,16 @@ internal sealed partial class TimerCliServer : IDisposable
                 var request = await TimerCliProtocol.ReadAsync(pipe, json.TimerCliRequest,
                     TimerCliProtocol.MaxRequestBytes, requestToken).ConfigureAwait(false);
                 requestToken.ThrowIfCancellationRequested();
-                var response = this.Execute(request);
+                var response = await this.TryExecuteAsync(request, requestToken, stopping).ConfigureAwait(false);
+                using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+                responseTimeout.CancelAfter(TimeSpan.FromSeconds(2));
                 await TimerCliProtocol.WriteAsync(pipe, response, json.TimerCliResponse,
-                    TimerCliProtocol.MaxResponseBytes, requestToken).ConfigureAwait(false);
+                    TimerCliProtocol.MaxResponseBytes, responseTimeout.Token).ConfigureAwait(false);
                 // Disconnect would discard a response the client has not read yet.
-                await pipe.ReadAsync(new byte[1], requestToken).ConfigureAwait(false);
+                await pipe.ReadAsync(new byte[1], responseTimeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException
-                or OperationCanceledException)
+                                           or OperationCanceledException)
             {
                 Trace.TraceInformation("Timer CLI connection ended: {0}", ex.GetType().Name);
             }
@@ -90,55 +96,108 @@ internal sealed partial class TimerCliServer : IDisposable
         }
     }
 
-    private TimerCliResponse Execute(TimerCliRequest request)
+    private async Task<TimerCliResponse> TryExecuteAsync(
+        TimerCliRequest request,
+        CancellationToken requestDeadline,
+        CancellationToken stopping)
     {
+        try
+        {
+            var response = this.Execute(request, out var saved);
+            if (!saved.IsCompleted)
+            {
+                // Check the write itself so a fault racing the timeout still reaches the caller.
+                await saved.WaitAsync(TimeSpan.FromMilliseconds(1500), requestDeadline)
+                    .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                stopping.ThrowIfCancellationRequested();
+                if (!saved.IsCompleted)
+                {
+                    return response with { SavePending = true };
+                }
+            }
+
+            try
+            {
+                await saved.ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return TimerCliResponse.Failure("storage_error",
+                    "The change was applied in this session but could not be saved. Check its status before retrying.");
+            }
+
+            return response;
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Timer CLI command '{0}' failed: {1}", request.Command, ex);
+            return TimerCliResponse.Failure("internal_error",
+                "Timers could not complete the command. Check the timer, alarm, or stopwatch before retrying a change.");
+        }
+    }
+
+    private TimerCliResponse Execute(TimerCliRequest request, out Task saved)
+    {
+        saved = Task.CompletedTask;
         switch (request.Command)
         {
+            case "start" or "pause" or "resume" or "stop" or "restart" or "extend" or "template start"
+                when this._timers.IsTimerStoreReadOnly():
+                return StorageReadOnly("timer");
+            case "stopwatch start" or "stopwatch pause" or "stopwatch resume" or "stopwatch stop" or "stopwatch lap"
+                when this._stopwatches.IsStopwatchStoreReadOnly():
+                return StorageReadOnly("stopwatch");
             case "start":
-                return StartTimer(this._timers, request);
+                return StartTimer(this._timers, request, out saved);
             case "list":
                 return this.ListTimers(request);
             case "status" or "pause" or "resume" or "stop" or "restart":
-                return ResolveId(request, "timer", this.GetTimerIds, out var timerId)
-                    ?? this.ExecuteForTimer(request.Command, timerId);
+                return ResolveId(request, "timer", this._timers.GetTimerIds, out var timerId)
+                       ?? this.ExecuteForTimer(request.Command, timerId, out saved);
             case "extend":
-                return ResolveId(request, "timer", this.GetTimerIds, out var extendId)
-                    ?? this.ExtendTimer(extendId, request.Query);
+                return ResolveId(request, "timer", this._timers.GetTimerIds, out var extendId)
+                       ?? this.ExtendTimer(extendId, request.Query, out saved);
             case "template list":
                 return this.ListTemplates(request);
             case "template start":
                 return ResolveId(request, "template",
-                        () => this._timers.GetTemplatesSnapshot().Select(static template => template.Id),
-                        out var templateId)
-                    ?? this.StartTemplate(templateId);
+                           () => this._timers.GetTemplatesSnapshot().Select(static template => template.Id),
+                           out var templateId)
+                       ?? this.StartTemplate(templateId, out saved);
             case "dismiss":
                 if (request.Id is null && request.IdPrefix is null)
                 {
                     return this.DismissAlarm(null);
                 }
 
-                return ResolveId(request, "timer", this.GetTimerIds, out var alarmTimerId)
-                    ?? this.DismissAlarm(alarmTimerId);
+                return ResolveId(request, "timer", this._timers.GetTimerIds, out var alarmTimerId)
+                       ?? this.DismissAlarm(alarmTimerId);
             case "stopwatch start":
                 return request.Name is null || TimerCliProtocol.IsValidInput(request.Name)
                     ? new TimerCliResponse(true, Stopwatch: Describe(
-                        this._stopwatches.CreateAndStart(request.Name?.Trim(), snapshot: true)))
+                        this._stopwatches.CreateAndStart(request.Name?.Trim(), out saved, true)))
                     : TimerCliResponse.Failure("invalid_arguments", "Enter a valid stopwatch name.");
             case "stopwatch list":
                 return this.ListStopwatches(request);
             case "stopwatch status" or "stopwatch pause" or "stopwatch resume" or "stopwatch stop" or "stopwatch lap":
                 return ResolveId(request, "stopwatch",
-                        () => this._stopwatches.GetStopwatchesSnapshot().Select(static item => item.Id), out var watchId)
-                    ?? this.ExecuteForStopwatch(request.Command["stopwatch ".Length..], watchId);
+                           this._stopwatches.GetStopwatchIds,
+                           out var watchId)
+                       ?? this.ExecuteForStopwatch(request.Command["stopwatch ".Length..], watchId, out saved);
             default:
                 return TimerCliResponse.Failure("invalid_arguments", "Unknown timer command.");
         }
     }
 
-    private IEnumerable<Guid> GetTimerIds() => this._timers.GetTimersSnapshot().Select(static timer => timer.Id);
-
     private static TimerCliResponse? ResolveId(
-        TimerCliRequest request, string kind, Func<IEnumerable<Guid>> ids, out Guid id)
+        TimerCliRequest request,
+        string kind,
+        Func<IEnumerable<Guid>> ids,
+        out Guid id)
     {
         id = request.Id ?? Guid.Empty;
         if (id != Guid.Empty && request.IdPrefix is null)
@@ -158,11 +217,16 @@ internal sealed partial class TimerCliServer : IDisposable
 
             return matches.Length == 0
                 ? NotFound(kind, prefix)
-                : TimerCliResponse.Failure("ambiguous_id", $"More than one {kind} matches {prefix}. Enter a longer ID.");
+                : TimerCliResponse.Failure("ambiguous_id",
+                    $"More than one {kind} matches {prefix}. Enter a longer ID.");
         }
 
         return TimerCliResponse.Failure("invalid_arguments", $"Enter a {kind} ID or ID prefix from the list command.");
     }
+
+    private static TimerCliResponse StorageReadOnly(string kind) =>
+        TimerCliResponse.Failure("storage_read_only",
+            $"Timers rejected the change because the {kind} store is read-only. Restart Command Palette once the file is accessible, then retry.");
 
     private static TimerCliResponse NotFound(string kind, string id) =>
         TimerCliResponse.Failure($"{kind}_not_found", $"No {kind} matches {id}.");
@@ -181,11 +245,12 @@ internal sealed partial class TimerCliServer : IDisposable
                 : "That timer has no pending alarm.");
     }
 
-    private static TimerCliResponse StartTimer(TimerScheduler scheduler, TimerCliRequest request)
+    private static TimerCliResponse StartTimer(TimerScheduler scheduler, TimerCliRequest request, out Task saved)
     {
+        saved = Task.CompletedTask;
         var sound = AlarmSoundCatalog.Find(request.Sound);
         if (request.Sound is not null && !request.Sound.Equals("default", StringComparison.OrdinalIgnoreCase)
-            && sound is null)
+                                      && sound is null)
         {
             var choices = string.Join(", ", AlarmSoundCatalog.All.Select(static item => item.Id));
             return TimerCliResponse.Failure("invalid_arguments", $"Unknown alarm sound. Choose default or {choices}.");
@@ -193,22 +258,28 @@ internal sealed partial class TimerCliServer : IDisposable
 
         try
         {
-            if (request is { Seconds: > 0, Query: null }
-                && (request.Name is null || TimerCliProtocol.IsValidInput(request.Name)))
+            if (request is { Seconds: > 0, Query: null })
             {
+                if (request.Name is not null && !TimerCliProtocol.IsValidInput(request.Name))
+                {
+                    return TimerCliResponse.Failure("invalid_timer",
+                        $"Use a nonblank timer name of up to {TimerCliProtocol.MaxInputLength} characters without control characters.");
+                }
+
                 var definition = new TimerDefinition(request.Name?.Trim() ?? string.Empty,
                     TimeSpan.FromSeconds(request.Seconds.Value)) { AlarmSoundId = sound?.Id };
-                return new TimerCliResponse(true, Timer: Describe(scheduler.StartTimerSnapshot(definition)));
+                return new TimerCliResponse(true, Describe(scheduler.StartTimerSnapshot(definition, out saved)));
             }
 
             if (request is { Seconds: null, Name: null } && TimerCliProtocol.IsValidInput(request.Query)
-                && TimerCreationQueryParser.TryParse(request.Query!, out var creation))
+                                                         && TimerCreationQueryParser.TryParse(request.Query!,
+                                                             out var creation))
             {
                 var definition = new TimerDefinition(creation.Name ?? string.Empty, creation.Duration)
                 {
                     AlarmSoundId = sound?.Id
                 };
-                return new TimerCliResponse(true, Timer: Describe(scheduler.StartTimerSnapshot(definition)));
+                return new TimerCliResponse(true, Describe(scheduler.StartTimerSnapshot(definition, out saved)));
             }
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException)
@@ -220,14 +291,15 @@ internal sealed partial class TimerCliServer : IDisposable
             "Enter a timer such as \"Eggs 7m\" or \"until 15:30\", or use --seconds with a positive whole number.");
     }
 
-    private TimerCliResponse ExtendTimer(Guid id, string? input)
+    private TimerCliResponse ExtendTimer(Guid id, string? input, out Task saved)
     {
+        saved = Task.CompletedTask;
         if (!TimerCliProtocol.IsValidInput(input) || !DurationParser.TryParse(input!, out var extra))
         {
             return TimerCliResponse.Failure("invalid_timer", "Enter a positive duration to add, such as 5m.");
         }
 
-        var (timer, changed) = this._timers.TryExtend(id, extra, snapshot: true);
+        var (timer, changed) = this._timers.TryExtend(id, extra, out saved, true);
         if (timer is null)
         {
             return NotFound("timer", id.ToString());
@@ -235,7 +307,7 @@ internal sealed partial class TimerCliServer : IDisposable
 
         if (changed)
         {
-            return new TimerCliResponse(true, Timer: Describe(timer));
+            return new TimerCliResponse(true, Describe(timer));
         }
 
         return TimerScheduler.CanExtend(timer.State)
@@ -243,17 +315,14 @@ internal sealed partial class TimerCliServer : IDisposable
             : TimerCliResponse.Failure("invalid_state", $"Cannot extend a {Describe(timer).State} timer.");
     }
 
-    private TimerCliResponse StartTemplate(Guid id)
+    private TimerCliResponse StartTemplate(Guid id, out Task saved)
     {
-        if (this._timers.TryGetTemplate(id) is not { } template)
-        {
-            return NotFound("template", id.ToString());
-        }
-
+        saved = Task.CompletedTask;
         try
         {
-            return new TimerCliResponse(true, Timer: Describe(
-                this._timers.StartTimerSnapshot(template with { IsTemplate = false })));
+            return this._timers.StartFromTemplate(id, out saved) is { } timer
+                ? new TimerCliResponse(true, Describe(timer))
+                : NotFound("template", id.ToString());
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -286,7 +355,8 @@ internal sealed partial class TimerCliServer : IDisposable
 
         var alarms = this._alarms.GetPendingAlarms();
         bool HasPendingAlarm(TimerInstance timer) => IsAlarmPending(timer, alarms);
-        var (timers, allIds) = this._timers.GetTimerPage(request.All, request.Offset, request.Limit + 1, HasPendingAlarm);
+        var (timers, allIds)
+            = this._timers.GetTimerPage(request.All, request.Offset, request.Limit + 1, HasPendingAlarm);
         var ids = SortIds(allIds);
         return new TimerCliResponse(true,
             Timers: timers.Take(request.Limit).Select(timer => Describe(timer, HasPendingAlarm(timer)) with
@@ -342,15 +412,17 @@ internal sealed partial class TimerCliServer : IDisposable
         request.Limit is >= 1 and <= TimerCliProtocol.MaxListLimit
         && request.Offset is >= 0 and <= int.MaxValue - TimerCliProtocol.MaxListLimit;
 
-    private TimerCliResponse ExecuteForTimer(string command, Guid id)
+    private TimerCliResponse ExecuteForTimer(string command, Guid id, out Task saved)
     {
+        saved = Task.CompletedTask;
         var (timer, changed) = command switch
         {
             "status" => (this._timers.GetTimerSnapshot(id), true),
-            "restart" => (this._timers.RestartSnapshot(id), true),
-            "pause" => this._timers.ChangeState(id, TimerState.Paused, snapshot: true),
-            "resume" => this._timers.ChangeState(id, TimerState.Running, snapshot: true),
-            _ => this._timers.ChangeState(id, TimerState.Cancelled, snapshot: true)
+            "restart" => (this._timers.RestartSnapshot(id, out saved), true),
+            "pause" => this._timers.ChangeState(id, TimerState.Paused, out saved, true),
+            "resume" => this._timers.ChangeState(id, TimerState.Running, out saved, true),
+            "stop" => this._timers.ChangeState(id, TimerState.Cancelled, out saved, true),
+            _ => throw new UnreachableException($"Unhandled timer command '{command}'.")
         };
         if (timer is null)
         {
@@ -358,22 +430,24 @@ internal sealed partial class TimerCliServer : IDisposable
         }
 
         var alarmPending = command == "status" && timer.State == TimerState.Finished
-            && IsAlarmPending(timer, this._alarms.GetPendingAlarms());
+                                               && IsAlarmPending(timer, this._alarms.GetPendingAlarms());
         var description = Describe(timer, alarmPending);
         return changed
-            ? new TimerCliResponse(true, Timer: description)
+            ? new TimerCliResponse(true, description)
             : TimerCliResponse.Failure("invalid_state", $"Cannot {command} a {description.State} timer.");
     }
 
-    private TimerCliResponse ExecuteForStopwatch(string command, Guid id)
+    private TimerCliResponse ExecuteForStopwatch(string command, Guid id, out Task saved)
     {
+        saved = Task.CompletedTask;
         var (stopwatch, changed) = command switch
         {
             "status" => (this._stopwatches.GetStopwatchSnapshot(id), true),
-            "pause" => this._stopwatches.ChangeState(id, StopwatchState.Paused, snapshot: true),
-            "resume" => this._stopwatches.ChangeState(id, StopwatchState.Running, snapshot: true),
-            "stop" => this._stopwatches.ChangeState(id, StopwatchState.Stopped, snapshot: true),
-            _ => this.RecordLap(id)
+            "pause" => this._stopwatches.ChangeState(id, StopwatchState.Paused, out saved, true),
+            "resume" => this._stopwatches.ChangeState(id, StopwatchState.Running, out saved, true),
+            "stop" => this._stopwatches.ChangeState(id, StopwatchState.Stopped, out saved, true),
+            "lap" => this.RecordLap(id, out saved),
+            _ => throw new UnreachableException($"Unhandled stopwatch command '{command}'.")
         };
         if (stopwatch is null)
         {
@@ -386,13 +460,15 @@ internal sealed partial class TimerCliServer : IDisposable
             : TimerCliResponse.Failure("invalid_state", $"Cannot {command} a {description.State} stopwatch.");
     }
 
-    private (StopwatchInstance?, bool) RecordLap(Guid id)
+    private (StopwatchInstance?, bool) RecordLap(Guid id, out Task saved)
     {
-        var (stopwatch, lap) = this._stopwatches.RecordLap(id, snapshot: true);
+        var (stopwatch, lap) = this._stopwatches.RecordLap(id, out saved, true);
         return (stopwatch, lap is not null);
     }
 
-    private static bool IsAlarmPending(TimerInstance timer, HashSet<(Guid TimerId, DateTimeOffset? FinishedAt)> alarms) =>
+    private static bool IsAlarmPending(
+        TimerInstance timer,
+        HashSet<(Guid TimerId, DateTimeOffset? FinishedAt)> alarms) =>
         timer.State == TimerState.Finished && alarms.Contains((timer.Id, timer.PausedAt));
 
     private static TimerCliTimer Describe(TimerInstance timer, bool alarmPending = false) => new(timer.Id,
@@ -409,9 +485,11 @@ internal sealed partial class TimerCliServer : IDisposable
         var latest = laps.Count == 0 ? null : laps[^1];
         return new TimerCliStopwatch(stopwatch.Id, LabelFormatter.FormatStopwatchName(stopwatch.Name),
             stopwatch.State.ToString().ToLowerInvariant(), Math.Max(0, stopwatch.Elapsed.TotalSeconds),
-            stopwatch.CreatedAt.ToUniversalTime(), laps.Count, latest is null ? null : new TimerCliLap(
-                latest.Number, Math.Max(0, latest.LapTime.TotalSeconds), Math.Max(0, latest.TotalTime.TotalSeconds),
-                latest.RecordedAt.ToUniversalTime()));
+            stopwatch.CreatedAt.ToUniversalTime(), laps.Count, latest is null
+                ? null
+                : new TimerCliLap(
+                    latest.Number, Math.Max(0, latest.LapTime.TotalSeconds), Math.Max(0, latest.TotalTime.TotalSeconds),
+                    latest.RecordedAt.ToUniversalTime()));
     }
 
     public void Dispose()

@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -11,11 +11,37 @@ using JPSoftworks.TimersExtension.Models;
 
 namespace JPSoftworks.TimersExtension.Services;
 
-internal sealed record TimerCreationQuery(
-    TimeSpan Duration,
-    string? Name,
-    string TimeInput,
-    DateTimeOffset? EndTime = null);
+internal sealed record TimerCreationQuery
+{
+    public TimeSpan Duration { get; init; }
+    public string? Name { get; init; }
+    public string TimeInput { get; init; }
+    public DateTimeOffset? EndTime { get; init; }
+
+    public TimerCreationQuery(
+        TimeSpan Duration,
+        string? Name,
+        string TimeInput,
+        DateTimeOffset? EndTime = null)
+    {
+        this.Duration = Duration;
+        this.Name = Name;
+        this.TimeInput = TimeInput;
+        this.EndTime = EndTime;
+    }
+
+    public void Deconstruct(
+        out TimeSpan Duration,
+        out string? Name,
+        out string TimeInput,
+        out DateTimeOffset? EndTime)
+    {
+        Duration = this.Duration;
+        Name = this.Name;
+        TimeInput = this.TimeInput;
+        EndTime = this.EndTime;
+    }
+}
 
 internal static partial class TimerCreationQueryParser
 {
@@ -41,13 +67,13 @@ internal static partial class TimerCreationQueryParser
         resources ??= TimerParsingResources.Current;
         var invariant = TimerParsingResources.Invariant;
         var uiCulture = TimerParsingResources.UICulture;
-        input = TimerParsingResources.TrimCommandPrefix(input, resources.TimerPrefixes, invariant.TimerPrefixes, uiCulture)
+        input = TimerParsingResources.TrimCommandPrefix(input, resources.TimerPrefixes, invariant.TimerPrefixes,
+                    uiCulture)
                 ?? input;
 
         var patterns = new[]
         {
-            (resources.EndTimePattern, uiCulture),
-            (invariant.EndTimePattern, CultureInfo.InvariantCulture)
+            (resources.EndTimePattern, uiCulture), (invariant.EndTimePattern, CultureInfo.InvariantCulture)
         };
         var timingText = DurationParser.NormalizeTimingCharacters(input);
         var syntax = NormalizeEndTimeText(timingText);
@@ -63,7 +89,9 @@ internal static partial class TimerCreationQueryParser
                 if (!EndTimeParser.TryGetDuration(timeInput, now, timeZone, out var duration, out var endTime))
                 {
                     var ambiguous = endTimeMatch.Groups["ambiguous"].Success && timeInput.Length > 0
-                                    && !char.IsDigit(timeInput[0]) && !EndTimeParser.LooksLikeClockTime(timeInput);
+                                                                             && !char.IsDigit(timeInput[0]) &&
+                                                                             !EndTimeParser.LooksLikeClockTime(
+                                                                                 timeInput);
                     if (ambiguous)
                     {
                         firstPossibleBareDuration = Math.Max(firstPossibleBareDuration, timeRange.Start.Value);
@@ -87,7 +115,8 @@ internal static partial class TimerCreationQueryParser
 
         if (TimerParsingResources.HasUnspacedGrammar(uiCulture) && TimerParsingResources.ContainsCjk(timingText))
         {
-            if (TryParseAttachedDuration(input, timingText, resources, now, out var attached, out var conflictingTiming))
+            if (TryParseAttachedDuration(input, timingText, resources, now, out var attached,
+                    out var conflictingTiming))
             {
                 query = attached;
                 return true;
@@ -161,7 +190,7 @@ internal static partial class TimerCreationQueryParser
             {
                 end = clock.Index + clock.Length;
             }
-            else if (!DurationParser.TryReadUnitChunk(text, start, resources, out end, out duration, allowAttachedName: true))
+            else if (!DurationParser.TryReadUnitChunk(text, start, resources, out end, out duration, true))
             {
                 continue;
             }
@@ -186,7 +215,7 @@ internal static partial class TimerCreationQueryParser
                 }
 
                 if (end < text.Length && !char.IsWhiteSpace(text[end - 1]) && !char.IsWhiteSpace(text[end])
-                                      && !attachedToRight)
+                    && !attachedToRight)
                 {
                     continue;
                 }
@@ -347,10 +376,11 @@ internal static partial class TimerCreationQueryParser
     {
         if (!group.Success || group.Length == 0)
         {
-            return 0..0;
+            return ..0;
         }
 
-        if (timingText.Length == syntax.Length && string.Equals(timingText.Replace('’', '\''), syntax, StringComparison.Ordinal))
+        if (timingText.Length == syntax.Length &&
+            string.Equals(timingText.Replace('’', '\''), syntax, StringComparison.Ordinal))
         {
             return group.Index..(group.Index + group.Length);
         }

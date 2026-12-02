@@ -1,11 +1,10 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using JPSoftworks.TimersExtension.Resources;
 
@@ -15,6 +14,7 @@ internal sealed class SettingsManager : JsonSettingsManager
 {
     public event EventHandler? AlarmPreviewRequested;
     public event EventHandler? TimerPresentationChanged;
+    internal const string FileName = "settings.json";
     private const string DefaultNamespace = "jpsoftworks.timersextension";
     private static readonly int[] AlarmRingSecondsChoices = [5, 10, 15, 30, 60];
 
@@ -134,11 +134,6 @@ internal sealed class SettingsManager : JsonSettingsManager
 
     public bool ConfirmClearAll => this._confirmClearAll.Value;
 
-    public SettingsManager()
-        : this(SettingsJsonPath())
-    {
-    }
-
     internal SettingsManager(string filePath)
     {
         this.FilePath = filePath;
@@ -209,14 +204,5 @@ internal sealed class SettingsManager : JsonSettingsManager
     private static string Namespaced(string propertyName)
     {
         return $"{DefaultNamespace}.{propertyName}";
-    }
-
-    private static string SettingsJsonPath()
-    {
-        var directory = Utilities.BaseSettingsPath("Microsoft.CmdPal");
-        Directory.CreateDirectory(directory);
-
-        // now, the state is just next to the exe
-        return Path.Combine(directory, "settings.json");
     }
 }

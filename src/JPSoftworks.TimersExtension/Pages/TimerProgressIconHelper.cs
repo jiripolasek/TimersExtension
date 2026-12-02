@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Collections.Concurrent;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
-namespace JPSoftworks.TimersExtension.Services;
+namespace JPSoftworks.TimersExtension.Pages;
 
 internal static class TimerProgressIconHelper
 {
@@ -284,7 +284,26 @@ internal static class TimerProgressIconHelper
         }
     }
 
-    private readonly record struct BgraColor(byte Blue, byte Green, byte Red);
+    private readonly record struct BgraColor
+    {
+        public byte Blue { get; }
+        public byte Green { get; }
+        public byte Red { get; }
+
+        public BgraColor(byte Blue, byte Green, byte Red)
+        {
+            this.Blue = Blue;
+            this.Green = Green;
+            this.Red = Red;
+        }
+
+        public void Deconstruct(out byte Blue, out byte Green, out byte Red)
+        {
+            Blue = this.Blue;
+            Green = this.Green;
+            Red = this.Red;
+        }
+    }
 
     private sealed class CachedProgressIcon
     {

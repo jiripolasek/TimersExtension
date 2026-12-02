@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -316,7 +316,12 @@ public sealed class TimerCreationQueryParserTests
     [InlineData("zh-CN", "开会5分钟", "开会", "小时", "分钟|分", 300)]
     [InlineData("zh-TW", "5分鐘會議", "會議", "小時", "分|分鐘", 300)]
     public void UnspacedQueriesUseTheLongestKnownLocalUnits(
-        string uiLocale, string input, string name, string hours, string minutes, double seconds)
+        string uiLocale,
+        string input,
+        string name,
+        string hours,
+        string minutes,
+        double seconds)
     {
         var original = CultureInfo.CurrentUICulture;
         try

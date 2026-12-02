@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -322,13 +322,13 @@ internal static partial class DurationParser
 
         var exponent = value.AsSpan().IndexOfAny('e', 'E');
         var mantissa = exponent < 0 ? value : value[..exponent];
-        var parts = mantissa.Split(format.NumberDecimalSeparator, StringSplitOptions.None);
+        var parts = mantissa.Split(format.NumberDecimalSeparator);
         if (parts.Length > 2 || (parts.Length == 2 && parts[1].Contains(separator, StringComparison.Ordinal)))
         {
             return false;
         }
 
-        var groups = parts[0].Split(separator, StringSplitOptions.None);
+        var groups = parts[0].Split(separator);
         var sizes = format.NumberGroupSizes;
         if (sizes.Length == 0 || groups.Length < 2)
         {
@@ -347,7 +347,7 @@ internal static partial class DurationParser
         var first = groups[0];
         var firstSize = sizes[Math.Min(groups.Length - 1, sizes.Length - 1)];
         return first.Length > 0 && first[0] != '0' && first.All(char.IsAsciiDigit)
-                                && (firstSize == 0 || first.Length <= firstSize);
+               && (firstSize == 0 || first.Length <= firstSize);
     }
 
     private static bool TryParseClockDuration(string input, out TimeSpan duration)

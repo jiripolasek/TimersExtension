@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -29,7 +29,7 @@ internal static class DockItemFactory
             {
                 Title = Strings.Action_NewTimer, Icon = Icons.NewTimer
             },
-            .. templates.Select(template => new CommandContextItem(CreateStartTemplateCommand(template, scheduler))
+            .. templates.Select(template => new CommandContextItem(new StartTimerCommand(template.Id, scheduler))
             {
                 Title = LabelFormatter.FormatTemplateTitle(template.Name, template.Duration),
                 Icon = Icons.GenericTimer
@@ -49,69 +49,77 @@ internal static class DockItemFactory
         new(new CreateStopwatchCommand(scheduler)) { Title = Strings.Action_StartNewStopwatch };
 
     public static ListItem CreateTimerOverviewItem(
-        TimerInstance timer,
+        IReadOnlyTimer timer,
         TimerState state,
         TimerScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
         bool nameInTitle,
         ICommandContextItem[] startCommands)
     {
-        var item = new ListItem(new TimerDetailPage(timer, scheduler));
-        UpdateTimerOverviewItem(item, timer, state, scheduler, true, nameInTitle, startCommands);
+        var item = new ListItem(new TimerDetailPage(timer, scheduler, settings, showWindow));
+        UpdateTimerOverviewItem(item, timer, state, scheduler, settings, showWindow, true, nameInTitle, startCommands);
         return item;
     }
 
-    public static ListItem CreateTimerTemplateItem(TimerDefinition template, TimerScheduler scheduler)
+    public static ListItem CreateTimerTemplateItem(
+        TimerDefinition template,
+        TimerScheduler scheduler,
+        SettingsManager settings)
     {
-        return new ListItem(CreateStartTemplateCommand(template, scheduler))
+        return new ListItem(new StartTimerCommand(template.Id, scheduler))
         {
             Title = LabelFormatter.FormatTemplateName(template),
             Subtitle = LabelFormatter.FormatTemplateSubtitle(template),
             Icon = Icons.GenericTimer,
-            MoreCommands = BuildTemplateMoreCommands(template, scheduler)
+            MoreCommands = BuildTemplateMoreCommands(template, scheduler, settings)
         };
     }
 
-    private static StartTimerCommand CreateStartTemplateCommand(TimerDefinition template, TimerScheduler scheduler) =>
-        new(template with { IsTemplate = false }, scheduler, CommandIds.TimerTemplate(template.Id));
-
     public static ListItem CreateStopwatchItem(
-        StopwatchInstance stopwatch,
+        IReadOnlyStopwatch stopwatch,
         StopwatchState state,
         StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
         bool nameInTitle)
     {
-        var item = new ListItem(new StopwatchDetailPage(stopwatch, scheduler));
-        UpdateStopwatchItem(item, stopwatch, state, scheduler, true, nameInTitle);
+        var item = new ListItem(new StopwatchDetailPage(stopwatch, scheduler, settings, showWindow));
+        UpdateStopwatchItem(item, stopwatch, state, scheduler, settings, showWindow, true, nameInTitle);
         return item;
     }
 
     public static void UpdateTimerOverviewItem(
         ListItem item,
-        TimerInstance timer,
+        IReadOnlyTimer timer,
         TimerState state,
         TimerScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
         bool updateMoreCommands,
         bool nameInTitle,
         ICommandContextItem[] startCommands)
     {
         var remaining = timer.Remaining;
-        var time = DurationParser.FormatCountdown(remaining, TimerServices.Settings.ShouldShowTimerSeconds(remaining));
+        var time = DurationParser.FormatCountdown(remaining, settings.ShouldShowTimerSeconds(remaining));
         item.Title = FormatDockTitle(time,
             nameInTitle ? LabelFormatter.FormatTimerName(timer.Name, timer.Duration) : null,
             state == TimerState.Paused);
         item.Subtitle = LabelFormatter.FormatTimerDockSubtitle(timer, nameInTitle);
-        item.Icon = GetTimerIcon(timer, state);
+        item.Icon = GetTimerIcon(timer, state, settings.AnimatedTimerIcons);
         if (updateMoreCommands)
         {
-            item.MoreCommands = BuildTimerMoreCommands(timer, state, scheduler, startCommands);
+            item.MoreCommands = BuildTimerMoreCommands(timer, state, scheduler, settings, showWindow, startCommands);
         }
     }
 
     public static void UpdateStopwatchItem(
         ListItem item,
-        StopwatchInstance stopwatch,
+        IReadOnlyStopwatch stopwatch,
         StopwatchState state,
         StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
         bool updateMoreCommands,
         bool nameInTitle)
     {
@@ -129,7 +137,7 @@ internal static class DockItemFactory
         item.Icon = GetStopwatchIcon(state);
         if (updateMoreCommands)
         {
-            item.MoreCommands = BuildStopwatchMoreCommands(stopwatch, state, scheduler);
+            item.MoreCommands = BuildStopwatchMoreCommands(stopwatch, state, scheduler, settings, showWindow);
         }
     }
 
@@ -140,31 +148,33 @@ internal static class DockItemFactory
     }
 
     private static IContextItem[] BuildTimerMoreCommands(
-        TimerInstance timer,
+        IReadOnlyTimer timer,
         TimerState state,
         TimerScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
         ICommandContextItem[] startCommands)
     {
         var commands = new List<IContextItem>();
 
         var pauseCommand = new AnonymousCommand(() => scheduler.Pause(timer.Id))
         {
-            Name = Strings.Action_Pause, Icon = new IconInfo("\uE769"), Result = CommandResult.KeepOpen()
+            Name = Strings.Action_Pause, Icon = Icons.PauseStopwatch, Result = CommandResult.KeepOpen()
         };
 
         var resumeCommand = new AnonymousCommand(() => scheduler.Resume(timer.Id))
         {
-            Name = Strings.Action_Resume, Icon = new IconInfo("\uE768"), Result = CommandResult.KeepOpen()
+            Name = Strings.Action_Resume, Icon = Icons.StartStopwatch, Result = CommandResult.KeepOpen()
         };
 
         var stopCommand = new AnonymousCommand(() => scheduler.Stop(timer.Id))
         {
-            Name = Strings.Action_Stop, Icon = new IconInfo("\uE71A"), Result = CommandResult.KeepOpen()
+            Name = Strings.Action_Stop, Icon = Icons.StopStopwatch, Result = CommandResult.KeepOpen()
         };
 
         var restartCommand = new AnonymousCommand(() => scheduler.Restart(timer.Id))
         {
-            Name = Strings.Action_Restart, Icon = new IconInfo("\uE777"), Result = CommandResult.KeepOpen()
+            Name = Strings.Action_Restart, Icon = Icons.RestartTimer, Result = CommandResult.KeepOpen()
         };
 
         var deleteCommand = new AnonymousCommand(() => scheduler.RemoveTimer(timer.Id))
@@ -176,7 +186,8 @@ internal static class DockItemFactory
             deleteCommand,
             Strings.Confirm_DeleteTimer_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteTimer_Description,
-                LabelFormatter.FormatTimerName(timer.Name, timer.Duration)));
+                LabelFormatter.FormatTimerName(timer.Name, timer.Duration)),
+            () => settings.ConfirmDeletion);
 
         switch (state)
         {
@@ -198,13 +209,16 @@ internal static class DockItemFactory
                 break;
         }
 
-        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(scheduler, timer.Id)));
+        commands.Add(new CommandContextItem(ShowCountdownWindowCommand.ForTimer(timer.Id, showWindow)));
         commands.AddRange(AddTimerTimeCommand.CreateMenuGroup(timer.Id, state, scheduler));
         commands.Add(new CommandContextItem(confirmedDeleteCommand) { RequestedShortcut = Chords.Delete });
         return [.. commands, new Separator(), .. startCommands];
     }
 
-    private static ICommandContextItem[] BuildTemplateMoreCommands(TimerDefinition template, TimerScheduler scheduler)
+    private static ICommandContextItem[] BuildTemplateMoreCommands(
+        TimerDefinition template,
+        TimerScheduler scheduler,
+        SettingsManager settings)
     {
         var deleteCommand = new AnonymousCommand(() => scheduler.RemoveTemplate(template.Id))
         {
@@ -214,7 +228,8 @@ internal static class DockItemFactory
             deleteCommand,
             Strings.Confirm_DeleteTemplate_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteTemplate_Description,
-                LabelFormatter.FormatTemplateName(template)));
+                LabelFormatter.FormatTemplateName(template)),
+            () => settings.ConfirmDeletion);
 
         return
         [
@@ -227,9 +242,11 @@ internal static class DockItemFactory
     }
 
     private static IContextItem[] BuildStopwatchMoreCommands(
-        StopwatchInstance stopwatch,
+        IReadOnlyStopwatch stopwatch,
         StopwatchState state,
-        StopwatchScheduler scheduler)
+        StopwatchScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow)
     {
         var commands = new List<ICommandContextItem>();
 
@@ -288,24 +305,25 @@ internal static class DockItemFactory
                 break;
         }
 
-        commands.Add(new CommandContextItem(new ShowCountdownWindowCommand(scheduler, stopwatch.Id)));
+        commands.Add(new CommandContextItem(ShowCountdownWindowCommand.ForStopwatch(stopwatch.Id, showWindow)));
         var deleteCommand = new DeleteStopwatchCommand(stopwatch.Id, scheduler);
         var confirmedDeleteCommand = new DeletionConfirmationCommand(
             deleteCommand,
             Strings.Confirm_DeleteStopwatch_Title,
             ResourceFormatter.Format(Strings.Confirm_DeleteStopwatch_Description,
-                LabelFormatter.FormatStopwatchName(stopwatch.Name)));
+                LabelFormatter.FormatStopwatchName(stopwatch.Name)),
+            () => settings.ConfirmDeletion);
 
         commands.Add(new CommandContextItem(confirmedDeleteCommand) { RequestedShortcut = Chords.Delete });
         return [.. commands, new Separator(), CreateStartStopwatchContextItem(scheduler)];
     }
 
-    private static IconInfo GetTimerIcon(TimerInstance timer, TimerState state) => state switch
+    private static IconInfo GetTimerIcon(IReadOnlyTimer timer, TimerState state, bool animated) => state switch
     {
         TimerState.Running => TimerProgressIconHelper.GetRunningTimerIcon(
             timer.CountdownDuration,
             timer.Remaining,
-            TimerServices.Settings.AnimatedTimerIcons),
+            animated),
         TimerState.Paused => Icons.PausedTimer,
         TimerState.Finished => Icons.FinishedTimer,
         TimerState.Cancelled => Icons.CancelledTimer,

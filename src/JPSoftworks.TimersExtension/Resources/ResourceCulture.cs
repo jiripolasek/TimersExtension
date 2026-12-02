@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -58,7 +58,8 @@ internal static class ResourceCulture
     {
         var subtags = culture.Name.Split('-');
         return !subtags.Contains("Hans", StringComparer.OrdinalIgnoreCase)
-               && subtags.Any(tag => tag.Equals("Hant", StringComparison.OrdinalIgnoreCase) || tag is "TW" or "HK" or "MO")
+               && subtags.Any(tag =>
+                   tag.Equals("Hant", StringComparison.OrdinalIgnoreCase) || tag is "TW" or "HK" or "MO")
             ? "zh-TW"
             : "zh-CN";
     }

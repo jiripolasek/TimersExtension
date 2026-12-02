@@ -1,10 +1,11 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.IO;
+using System.Threading.Tasks;
 using JPSoftworks.TimersExtension.Models;
 using JPSoftworks.TimersExtension.Serialization;
 
@@ -16,15 +17,15 @@ public sealed partial class StopwatchStorage : IDisposable
 
     internal bool IsReadOnly => this._storage.IsReadOnly;
 
-    public StopwatchStorage(string baseDirectory)
+    public StopwatchStorage(string baseDirectory, Action<string>? onSaveFailed = null)
     {
         this._storage = new JsonStorageService<StopwatchInstance>(
             Path.Combine(baseDirectory, "stopwatches.json"),
-            StopwatchJsonContext.Default.StopwatchInstanceArray);
+            StopwatchJsonContext.Default.StopwatchInstanceArray, onSaveFailed);
     }
 
     public IReadOnlyList<StopwatchInstance> Load() => this._storage.Load();
-    public void Save(IReadOnlyList<StopwatchInstance> stopwatches) => this._storage.Save(stopwatches);
+    public Task Save(IReadOnlyList<StopwatchInstance> stopwatches) => this._storage.Save(stopwatches);
 
     public void Dispose() => this._storage.Dispose();
 }

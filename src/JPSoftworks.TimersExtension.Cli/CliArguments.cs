@@ -13,35 +13,36 @@ namespace JPSoftworks.TimersExtension.Cli;
 internal static class CliArguments
 {
     public const string Usage = """
-        Manage countdowns and stopwatches in Timers for Command Palette.
-        Also available as jpsw-timers.
+                                Manage countdowns and stopwatches in Timers for Command Palette.
+                                Also available as jpsw-timers.
 
-        Usage
-          cmdpal-timers [--json] <group> <command> [<args>]
+                                Usage
+                                  cmdpal-timers [--json] <group> <command> [<args>]
 
-        Command groups
-          timer       Manage countdowns and alarms.
-          stopwatch   Manage stopwatches and laps.
-          template    List and start saved timer templates.
+                                Command groups
+                                  timer       Manage countdowns and alarms.
+                                  stopwatch   Manage stopwatches and laps.
+                                  template    List and start saved timer templates.
 
-        Run a group by itself for its command list, or add --help to a command.
-        Timer commands also work without the timer prefix.
+                                Run a group by itself for its command list, or add --help to a command.
+                                Timer commands also work without the timer prefix.
 
-        Examples
-          cmdpal-timers timer
-          cmdpal-timers timer start --help
-          cmdpal-timers timer start "Eggs 7m"
+                                Examples
+                                  cmdpal-timers timer
+                                  cmdpal-timers timer start --help
+                                  cmdpal-timers timer start "Eggs 7m"
 
-        Learn more
-          https://timers.jiripolasek.com/
-        """;
+                                Learn more
+                                  https://timers.jiripolasek.com/
+                                """;
 
     private const string PagingArguments = "[--limit <count>] [--offset <count>]";
     private const string PagingDetails = "The limit defaults to 50 (range 1 to 100). The offset defaults to 0.";
 
     private static readonly CommandHelp[] TimerCommands =
     [
-        new("start", "[--] \"<timer query>\" [--sound <sound-id>]\n--seconds <seconds> [--name \"<name>\"] [--sound <sound-id>]",
+        new("start",
+            "[--] \"<timer query>\" [--sound <sound-id>]\n--seconds <seconds> [--name \"<name>\"] [--sound <sound-id>]",
             "Start a countdown.",
             """
             Enter a query like "Eggs 7m" or "until 15:30", or use --seconds with a positive whole number.
@@ -107,17 +108,17 @@ internal static class CliArguments
         var commands = string.Join(Environment.NewLine,
             info.Commands.Select(static command => $"  {command.Name,-10} {command.Summary}"));
         return $"""
-            {info.Title}
+                {info.Title}
 
-            Usage
-              cmdpal-timers [--json] {group} <command> [<args>]
+                Usage
+                  cmdpal-timers [--json] {group} <command> [<args>]
 
-            Commands
-            {commands}
+                Commands
+                {commands}
 
-            Use a full ID or a unique prefix from {group} list.
-            Run cmdpal-timers {group} <command> --help for details.
-            """;
+                Use a full ID or a unique prefix from {group} list.
+                Run cmdpal-timers {group} <command> --help for details.
+                """;
     }
 
     private static string? GetCommandHelp(string group, string name)
@@ -130,21 +131,17 @@ internal static class CliArguments
         var lines = commandHelp.Arguments.Split('\n')
             .Select(arguments => $"  cmdpal-timers [--json] {group} {name} {arguments}");
         var text = $"""
-            {commandHelp.Summary}
+                    {commandHelp.Summary}
 
-            Usage
-            {string.Join(Environment.NewLine, lines)}
-            """;
+                    Usage
+                    {string.Join(Environment.NewLine, lines)}
+                    """;
         return commandHelp.Details is { } details ? text + Environment.NewLine + Environment.NewLine + details : text;
     }
 
-    private static bool IsTimerCommand(string command) =>
-        command is "start" or "list" or "status" or "pause" or "resume" or "stop" or "restart" or "wait" or "extend"
-            or "dismiss";
-
     public static TimerCliRequest? Parse(string[] args) => args switch
     {
-        ["timer", var command, ..] when IsTimerCommand(command) => Parse(args[1..]),
+        ["timer", var name, ..] when TimerCommands.Any(command => command.Name == name) => Parse(args[1..]),
         ["start", .. var options] => ParseStart(options),
         ["list", .. var options] => ParseList("list", options),
         ["status" or "pause" or "resume" or "stop" or "restart" or "dismiss", var id] => ParseId(args[0], id),
@@ -154,7 +151,7 @@ internal static class CliArguments
             && timeout is >= 1 and <= TimerCliProtocol.MaxWaitSeconds && ParseId("wait", id) is { } wait =>
             wait with { Seconds = timeout },
         ["extend", var id, var duration] when TimerCliProtocol.IsValidInput(duration) &&
-            ParseId("extend", id) is { } extend => extend with { Query = duration },
+                                              ParseId("extend", id) is { } extend => extend with { Query = duration },
         ["dismiss"] => new TimerCliRequest("dismiss"),
         ["template", "list", .. var options] => ParseList("template list", options),
         ["template", "start", var id] => ParseId("template start", id),
@@ -186,9 +183,9 @@ internal static class CliArguments
             ["--seconds", var seconds] => ParseSeconds(seconds, null, sound),
             ["--seconds", var seconds, "--name", var name] => ParseSeconds(seconds, name, sound),
             ["--", var query] when TimerCliProtocol.IsValidInput(query) =>
-                new TimerCliRequest("start", Query: query, Sound: sound),
+                new TimerCliRequest("start", query, Sound: sound),
             [var query] when !query.StartsWith('-') && TimerCliProtocol.IsValidInput(query) =>
-                new TimerCliRequest("start", Query: query, Sound: sound),
+                new TimerCliRequest("start", query, Sound: sound),
             _ => null
         };
     }
@@ -224,13 +221,15 @@ internal static class CliArguments
                     all = true;
                     break;
                 case "--limit" when limit is null && i + 1 < options.Length
-                    && int.TryParse(options[++i], NumberStyles.None, CultureInfo.InvariantCulture, out var count)
-                    && count is >= 1 and <= TimerCliProtocol.MaxListLimit:
+                                                  && int.TryParse(options[++i], NumberStyles.None,
+                                                      CultureInfo.InvariantCulture, out var count)
+                                                  && count is >= 1 and <= TimerCliProtocol.MaxListLimit:
                     limit = count;
                     break;
                 case "--offset" when offset is null && i + 1 < options.Length
-                    && int.TryParse(options[++i], NumberStyles.None, CultureInfo.InvariantCulture, out var skip)
-                    && skip <= int.MaxValue - TimerCliProtocol.MaxListLimit:
+                                                    && int.TryParse(options[++i], NumberStyles.None,
+                                                        CultureInfo.InvariantCulture, out var skip)
+                                                    && skip <= int.MaxValue - TimerCliProtocol.MaxListLimit:
                     offset = skip;
                     break;
                 default:
@@ -242,5 +241,27 @@ internal static class CliArguments
             Limit: limit ?? TimerCliProtocol.DefaultListLimit);
     }
 
-    private sealed record CommandHelp(string Name, string Arguments, string Summary, string? Details = null);
+    private sealed record CommandHelp
+    {
+        public string Name { get; }
+        public string Arguments { get; }
+        public string Summary { get; }
+        public string? Details { get; }
+
+        public CommandHelp(string Name, string Arguments, string Summary, string? Details = null)
+        {
+            this.Name = Name;
+            this.Arguments = Arguments;
+            this.Summary = Summary;
+            this.Details = Details;
+        }
+
+        public void Deconstruct(out string Name, out string Arguments, out string Summary, out string? Details)
+        {
+            Name = this.Name;
+            Arguments = this.Arguments;
+            Summary = this.Summary;
+            Details = this.Details;
+        }
+    }
 }

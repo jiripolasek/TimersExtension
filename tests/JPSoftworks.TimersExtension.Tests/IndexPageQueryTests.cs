@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.IO;
@@ -31,13 +31,15 @@ public sealed class IndexPageQueryTests
         {
             using var storage = new TimerStorage(directory);
             using var scheduler = new TimerScheduler(storage);
-            using var alarmService = new AlarmService();
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarmService = new AlarmService(dispatcher.Queue);
             scheduler.StartTimer(TimeSpan.FromMinutes(10), "Focus");
             scheduler.StartTimer(TimeSpan.FromMinutes(5), "Eggs");
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
             using var page = new TimersIndexPage(
                 scheduler,
                 alarmService,
-                new RepeatLastTimerCommand(scheduler));
+                new RepeatLastTimerCommand(scheduler), settings, static _ => false);
 
             Assert.Equal("Try tea 4m or search timers", page.PlaceholderText);
 
@@ -95,7 +97,8 @@ public sealed class IndexPageQueryTests
             using var scheduler = new StopwatchScheduler(storage);
             scheduler.CreateAndStart("Focus");
             scheduler.CreateAndStart("Tea");
-            using var page = new StopwatchIndexPage(scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchIndexPage(scheduler, settings, static _ => false);
 
             Assert.Equal("Search stopwatches or type a name to start one", page.PlaceholderText);
 
@@ -129,12 +132,14 @@ public sealed class IndexPageQueryTests
         {
             using var storage = new TimerStorage(directory);
             using var scheduler = new TimerScheduler(storage);
-            using var alarmService = new AlarmService();
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarmService = new AlarmService(dispatcher.Queue);
             var timer = scheduler.StartTimer(TimeSpan.FromMinutes(10), "Focus");
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
             using var page = new TimersIndexPage(
                 scheduler,
                 alarmService,
-                new RepeatLastTimerCommand(scheduler));
+                new RepeatLastTimerCommand(scheduler), settings, static _ => false);
 
             var indexItem = Assert.IsType<TimerInstanceListItem>(
                 page.GetItems().Single(item => item.Command?.Id == CommandIds.TimerDetail(timer.Id)));
@@ -188,7 +193,8 @@ public sealed class IndexPageQueryTests
             using var storage = new StopwatchStorage(directory);
             using var scheduler = new StopwatchScheduler(storage);
             var stopwatch = scheduler.CreateAndStart("Focus");
-            using var page = new StopwatchIndexPage(scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchIndexPage(scheduler, settings, static _ => false);
             var changeCount = 0;
             TypedEventHandler<object, IItemsChangedEventArgs> handler = (_, _) => changeCount++;
             var notifier = (INotifyItemsChanged)page;
@@ -230,7 +236,8 @@ public sealed class IndexPageQueryTests
             using var storage = new StopwatchStorage(directory);
             using var scheduler = new StopwatchScheduler(storage);
             var stopwatch = scheduler.CreateAndStart("Focus");
-            using var page = new StopwatchIndexPage(scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchIndexPage(scheduler, settings, static _ => false);
 
             var indexItem = Assert.IsType<StopwatchInstanceListItem>(
                 page.GetItems().Single(item => item.Command?.Id == CommandIds.StopwatchDetail(stopwatch.Id)));
@@ -281,8 +288,11 @@ public sealed class IndexPageQueryTests
         {
             using var storage = new TimerStorage(directory);
             using var scheduler = new TimerScheduler(storage);
-            using var alarmService = new AlarmService();
-            using var page = new TimersIndexPage(scheduler, alarmService, new RepeatLastTimerCommand(scheduler));
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarmService = new AlarmService(dispatcher.Queue);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new TimersIndexPage(scheduler, alarmService, new RepeatLastTimerCommand(scheduler),
+                settings, static _ => false);
             var template = new TimerDefinition("Tea", TimeSpan.FromMinutes(4), true);
             scheduler.AddTemplate(template);
             var templateItem
@@ -317,9 +327,11 @@ public sealed class IndexPageQueryTests
                 scheduled.Release();
                 return Task.Delay(Timeout.InfiniteTimeSpan, token);
             }, new ManualRefreshTimeProvider());
-            using var alarmService = new AlarmService();
+            using var dispatcher = new ExtensionDispatcher();
+            using var alarmService = new AlarmService(dispatcher.Queue);
             var repeat = new RepeatLastTimerCommand(scheduler);
-            using var page = new TimersIndexPage(scheduler, alarmService, repeat);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new TimersIndexPage(scheduler, alarmService, repeat, settings, static _ => false);
             ((INotifyItemsChanged)page).ItemsChanged += (_, _) => { };
             var fiveMinutes = Assert.IsType<StartTimerCommand>(page.GetItems()[0].Command);
             fiveMinutes.Invoke();
@@ -416,7 +428,8 @@ public sealed class IndexPageQueryTests
             var first = scheduler.CreateAndStart("First");
             scheduler.CreateAndStart("Active test");
             scheduler.Stop(first.Id);
-            using var page = new StopwatchIndexPage(scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchIndexPage(scheduler, settings, static _ => false);
             var refreshes = 0;
             ((INotifyItemsChanged)page).ItemsChanged += (_, _) => refreshes++;
             Assert.Contains(page.GetItems(), item => item.Title == "First");

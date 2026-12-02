@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.IO;
@@ -21,7 +21,7 @@ public sealed class SettingsPresentationTests
             File.WriteAllText(path, """{"jpsoftworks.timersextension.AlarmVolume":"0.5"}""");
             var settings = new SettingsManager(path);
             Assert.True(settings.LimitAlarmRinging);
-            Assert.Equal(TimeSpan.FromSeconds(10), settings.AlarmRingDuration);
+            Assert.Equal(TimeSpan.FromSeconds(30), settings.AlarmRingDuration);
 
             var form = Assert.IsType<SettingsForm>(Assert.Single(settings.Settings.ToContent()));
             Assert.Contains("Limit alarm ringing", form.TemplateJson, StringComparison.Ordinal);
@@ -29,13 +29,13 @@ public sealed class SettingsPresentationTests
             form.SubmitForm("""
                             {
                               "jpsoftworks.timersextension.LimitAlarmRinging": "false",
-                              "jpsoftworks.timersextension.AlarmRingDuration": "30"
+                              "jpsoftworks.timersextension.AlarmRingDuration": "10"
                             }
                             """, "{}");
 
             var reloaded = new SettingsManager(path);
             Assert.False(reloaded.LimitAlarmRinging);
-            Assert.Equal(TimeSpan.FromSeconds(30), reloaded.AlarmRingDuration);
+            Assert.Equal(TimeSpan.FromSeconds(10), reloaded.AlarmRingDuration);
             Assert.Equal(0.5, reloaded.AlarmVolume);
         }
         finally

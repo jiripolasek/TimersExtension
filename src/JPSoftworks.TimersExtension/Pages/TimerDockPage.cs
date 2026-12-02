@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Linq;
@@ -40,12 +40,14 @@ internal sealed partial class TimerDockPage : ListPage, INotifyItemsChanged, IDi
     }
 
     private readonly TimerScheduler _scheduler;
+    private readonly SettingsManager _settings;
     private readonly Timer _refreshTimer;
     private readonly Lock _gate = new();
     private readonly NotificationQueue _notifications;
     private readonly ListItem _createTimerItem;
 
-    private readonly DockItemCache<TimerInstance, (TimerState State, string Name, TimeSpan Duration, ICommandContextItem
+    private readonly DockItemCache<IReadOnlyTimer, (TimerState State, string Name, TimeSpan Duration,
+        ICommandContextItem
         [] StartCommands)> _items;
 
     private readonly Guid? _pinnedTimerId;
@@ -57,22 +59,29 @@ internal sealed partial class TimerDockPage : ListPage, INotifyItemsChanged, IDi
     private bool _refreshing;
     private bool _disposed;
 
-    public TimerDockPage(TimerScheduler scheduler, TimerInstance? timer = null, bool showActive = false)
+    public TimerDockPage(
+        TimerScheduler scheduler,
+        SettingsManager settings,
+        Func<Guid, bool> showWindow,
+        IReadOnlyTimer? timer = null,
+        bool showActive = false)
     {
         this._scheduler = scheduler;
+        this._settings = settings;
         this._pinnedTimerId = timer?.Id;
         this._showActive = showActive;
         var nameInTitle = showActive || timer is not null;
         this._notifications = new NotificationQueue(this._gate);
         this._items
-            = new DockItemCache<TimerInstance, (TimerState State, string Name, TimeSpan Duration, ICommandContextItem[]
+            = new DockItemCache<IReadOnlyTimer, (TimerState State, string Name, TimeSpan Duration, ICommandContextItem[]
                 StartCommands)>(this._gate, this._notifications,
                 static model => model.Id,
                 model => (model.State, model.Name, model.Duration, this._startCommands),
                 (model, state) => DockItemFactory.CreateTimerOverviewItem(
-                    model, state.State, this._scheduler, nameInTitle, state.StartCommands),
+                    model, state.State, this._scheduler, settings, showWindow, nameInTitle, state.StartCommands),
                 (item, model, state, updateCommands) => DockItemFactory.UpdateTimerOverviewItem(
-                    item, model, state.State, this._scheduler, updateCommands, nameInTitle, state.StartCommands));
+                    item, model, state.State, this._scheduler, settings, showWindow, updateCommands, nameInTitle,
+                    state.StartCommands));
         this._refreshTimer = new Timer(this.RefreshCallback, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         this._createTimerItem = DockItemFactory.CreateCreateTimerItem(this._scheduler);
         if (timer is not null)
@@ -103,14 +112,14 @@ internal sealed partial class TimerDockPage : ListPage, INotifyItemsChanged, IDi
         {
             this._scheduler.TimersChanged += this.Scheduler_Changed;
             this._scheduler.TemplatesChanged += this.Scheduler_TemplatesChanged;
-            TimerServices.Settings.TimerPresentationChanged += this.Settings_TimerPresentationChanged;
+            this._settings.TimerPresentationChanged += this.Settings_TimerPresentationChanged;
             this.SyncItems(true);
         }
         else
         {
             this._scheduler.TimersChanged -= this.Scheduler_Changed;
             this._scheduler.TemplatesChanged -= this.Scheduler_TemplatesChanged;
-            TimerServices.Settings.TimerPresentationChanged -= this.Settings_TimerPresentationChanged;
+            this._settings.TimerPresentationChanged -= this.Settings_TimerPresentationChanged;
             this.UpdateRefreshLoop(false);
         }
     }
@@ -180,14 +189,14 @@ internal sealed partial class TimerDockPage : ListPage, INotifyItemsChanged, IDi
         return changed;
     }
 
-    private TimerInstance[] GetVisibleTimers()
+    private IReadOnlyTimer[] GetVisibleTimers()
     {
         if (this._pinnedTimerId is { } timerId)
         {
             return this._scheduler.TryGetTimer(timerId) is { } timer ? [timer] : [];
         }
 
-        var active = this._scheduler.GetTimersSnapshot()
+        var active = this._scheduler.GetLiveTimers()
             .Where(static timer => timer.State is TimerState.Running or TimerState.Paused);
         return this._showActive
             ? active.OrderBy(static timer => timer.CreatedAt).ThenBy(static timer => timer.Id).ToArray()

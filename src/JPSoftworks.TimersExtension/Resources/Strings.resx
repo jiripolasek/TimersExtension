@@ -496,6 +496,9 @@ Finished at {1}</value>
   <data name="Storage.ReadOnlyTitle" xml:space="preserve">
     <value>Timers storage is read-only</value>
   </data>
+  <data name="Storage.SaveFailedMessage" xml:space="preserve">
+    <value>Could not save changes to {0}. They are available in this session.</value>
+  </data>
   <data name="Stopwatch.Fastest" xml:space="preserve">
     <value>Fastest</value>
   </data>

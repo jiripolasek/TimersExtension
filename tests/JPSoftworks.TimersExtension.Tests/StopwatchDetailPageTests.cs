@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Collections.Concurrent;
@@ -31,7 +31,8 @@ public sealed class StopwatchDetailPageTests
             using var storage = new StopwatchStorage(directory);
             using var scheduler = new StopwatchScheduler(storage);
             var stopwatch = scheduler.Create();
-            using var page = new StopwatchDetailPage(stopwatch, scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchDetailPage(stopwatch, scheduler, settings, static _ => false);
             var refreshes = new ConcurrentQueue<int>();
             ((INotifyItemsChanged)page).ItemsChanged += (_, args) => refreshes.Enqueue(args.TotalItems);
 
@@ -113,7 +114,8 @@ public sealed class StopwatchDetailPageTests
             using var scheduler = new StopwatchScheduler(storage);
             var stopwatch = scheduler.CreateAndStart();
 
-            using var page = new StopwatchDetailPage(stopwatch, scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchDetailPage(stopwatch, scheduler, settings, static _ => false);
             Assert.Equal(
                 [
                     Strings.Action_Pause,
@@ -181,7 +183,8 @@ public sealed class StopwatchDetailPageTests
             using var storage = new StopwatchStorage(directory);
             using var scheduler = new StopwatchScheduler(storage);
             var stopwatch = scheduler.CreateAndStart();
-            using var page = new StopwatchDetailPage(stopwatch, scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchDetailPage(stopwatch, scheduler, settings, static _ => false);
             string[] actions = [];
             ((INotifyItemsChanged)page).ItemsChanged += (_, _) => actions = GetActionTitles(page);
 
@@ -205,7 +208,8 @@ public sealed class StopwatchDetailPageTests
             using var storage = new StopwatchStorage(directory);
             using var scheduler = new StopwatchScheduler(storage, new ManualRefreshTimeProvider());
             var stopwatch = scheduler.Create();
-            using var page = new StopwatchDetailPage(stopwatch, scheduler);
+            var settings = new SettingsManager(Path.Combine(directory, "settings.json"));
+            using var page = new StopwatchDetailPage(stopwatch, scheduler, settings, static _ => false);
             var primary = Assert.IsAssignableFrom<InvokableCommand>(page.GetItems()[0].Command);
             var openingRunningRows = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var releaseOpening = new ManualResetEventSlim();
@@ -233,7 +237,8 @@ public sealed class StopwatchDetailPageTests
 
             Assert.Equal(StopwatchState.Stopped, stopwatch.State);
             Assert.Equal(Strings.Action_CopyElapsedTime, primary.Name);
-            Assert.Equal([Strings.Action_Reset, Strings.Action_ShowStopwatchWindow, Strings.Action_Delete], GetActionTitles(page));
+            Assert.Equal([Strings.Action_Reset, Strings.Action_ShowStopwatchWindow, Strings.Action_Delete],
+                GetActionTitles(page));
         }
         finally
         {

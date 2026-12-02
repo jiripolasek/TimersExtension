@@ -1,7 +1,7 @@
 // ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 using System.Globalization;
@@ -118,9 +118,11 @@ internal static partial class EndTimeParser
             format.AMDesignator, format.PMDesignator, uiFormat.AMDesignator, uiFormat.PMDesignator, "AM", "PM"
         };
         return designators.Any(value => !string.IsNullOrWhiteSpace(value)
-                                       && normalized.StartsWith(value, StringComparison.OrdinalIgnoreCase)
-                                       && (normalized.Length == value.Length || char.IsWhiteSpace(normalized[value.Length])
-                                                                            || char.IsAsciiDigit(normalized[value.Length])));
+                                        && normalized.StartsWith(value, StringComparison.OrdinalIgnoreCase)
+                                        && (normalized.Length == value.Length || char.IsWhiteSpace(
+                                                                                  normalized[value.Length])
+                                                                              || char.IsAsciiDigit(
+                                                                                  normalized[value.Length])));
     }
 
     private static bool TryParseClockTime(string input, string normalized, CultureInfo culture, out TimeOnly time) =>
@@ -141,12 +143,14 @@ internal static partial class EndTimeParser
         var format = culture.DateTimeFormat;
         string[] patterns = [format.ShortTimePattern, format.LongTimePattern];
         return TimeOnly.TryParseExact(input, patterns, culture, styles, out time)
-               && (time != TimeOnly.MinValue || !DateTime.TryParseExact(input, patterns, culture, dateStyles, out var exactDate)
+               && (time != TimeOnly.MinValue || !DateTime.TryParseExact(input, patterns, culture, dateStyles,
+                                                 out var exactDate)
                                              || exactDate.Date == DateTime.MinValue);
     }
 
     private static bool LooksLikeCompactTime(string input) => input.Length is 3 or 4 && input.All(char.IsDigit);
 
-    [GeneratedRegex(@"^(?:about|around|approximately|approx\.?)(?:\s+|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:about|around|approximately|approx\.?)(?:\s+|$)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ClockQualifierPattern();
 }

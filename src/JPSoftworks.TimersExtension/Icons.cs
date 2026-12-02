@@ -1,51 +1,46 @@
 ﻿// ------------------------------------------------------------
-//
+// 
 // Copyright (c) Jiří Polášek. All rights reserved.
-//
+// 
 // ------------------------------------------------------------
 
 namespace JPSoftworks.TimersExtension;
 
 internal static class Icons
 {
+    public static IconInfo ExtensionLogo { get; } = IconHelpers.FromRelativePath("Assets\\StoreLogo.png");
+
     // Timers
 
-    public static IconInfo TimersIndex { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Index.light.png",
-        "Assets/Icons/Timer_Index.dark.png");
+    public static IconInfo TimersIndex { get; } = FromThemedPng("Timer_Index");
 
-    public static IconInfo NewTimer { get; }
-        = IconHelpers.FromRelativePaths("Assets/Icons/Timer_New.light.png", "Assets/Icons/Timer_New.dark.png");
+    public static IconInfo NewTimer { get; } = FromThemedPng("Timer_New");
 
-    public static IconInfo DismissTimer { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Dismiss.light.png",
-        "Assets/Icons/Timer_Dismiss.dark.png");
+    public static IconInfo DismissTimer { get; } = FromThemedPng("Timer_Dismiss");
 
-    public static IconInfo RepeatTimer { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Repeat.light.png",
-        "Assets/Icons/Timer_Repeat.dark.png");
+    public static IconInfo RepeatTimer { get; } = FromThemedPng("Timer_Repeat");
 
-    public static IconInfo StopTimer { get; }
-        = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Stop.light.png", "Assets/Icons/Timer_Stop.dark.png");
+    public static IconInfo StopTimer { get; } = FromThemedPng("Timer_Stop");
 
-    public static IconInfo PausedTimer { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Paused.light.png",
-        "Assets/Icons/Timer_Paused.dark.png");
+    public static IconInfo PausedTimer { get; } = FromThemedPng("Timer_Paused");
 
-    public static IconInfo RunningTimer { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Running.light.png",
-        "Assets/Icons/Timer_Running.dark.png");
+    public static IconInfo RunningTimer { get; } = FromThemedPng("Timer_Running");
 
-    public static IconInfo FinishedTimer { get; }
-        = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Finished.light.png",
-            "Assets/Icons/Timer_Finished.dark.png");
+    public static IconInfo FinishedTimer { get; } = FromThemedPng("Timer_Finished");
 
-    public static IconInfo CancelledTimer { get; }
-        = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Stopped.light.png", "Assets/Icons/Timer_Stopped.dark.png");
+    public static IconInfo CancelledTimer { get; } = FromThemedPng("Timer_Stopped");
 
-    public static IconInfo GenericTimer { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Timer_Generic.light.png",
-        "Assets/Icons/Timer_Generic.dark.png");
+    public static IconInfo GenericTimer { get; } = FromThemedPng("Timer_Generic");
+
+    public static IconInfo AddTimerTime { get; } = new("\uE710");
+
+    public static IconInfo RestartTimer { get; } = new("\uE777");
+
+    public static IconInfo ShowCountdownWindow { get; } = new("\uE78B");
 
     // Stopwatch icons
 
-    public static IconInfo StopwatchIndex { get; }
-        = IconHelpers.FromRelativePaths("Assets/Icons/Stopwatch_Index.light.png",
-            "Assets/Icons/Stopwatch_Index.dark.png");
+    public static IconInfo StopwatchIndex { get; } = FromThemedPng("Stopwatch_Index");
 
     public static IconInfo StopwatchRunning { get; }
         = IconHelpers.FromRelativePath("Assets/Icons/Stopwatch_Running.png");
@@ -57,8 +52,7 @@ internal static class Icons
 
     public static IconInfo Stopwatch { get; } = new("\uE916");
 
-    public static IconInfo NewStopwatch { get; } = IconHelpers.FromRelativePaths("Assets/Icons/Stopwatch_New.light.png",
-        "Assets/Icons/Stopwatch_New.png");
+    public static IconInfo NewStopwatch { get; } = FromThemedPng("Stopwatch_New");
 
     public static IconInfo ResetStopwatch { get; } = new("\uE72C");
 
@@ -80,5 +74,12 @@ internal static class Icons
 
     public static IconInfo Delete { get; } = new("\uE74D");
 
+    public static IconInfo Selected { get; } = new("\uE73E");
+
     public static IconInfo AlarmSound { get; } = new("\uE767");
+
+    private static IconInfo FromThemedPng(string name)
+    {
+        return IconHelpers.FromRelativePaths($"Assets/Icons/{name}.light.png", $"Assets/Icons/{name}.dark.png");
+    }
 }
