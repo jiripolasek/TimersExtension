@@ -12,6 +12,7 @@ import homeScreenshot from "../assets/06-home-commands.png";
 import templateScreenshot from "../assets/07-home-template-commands.png";
 import heroScreenshot from "../assets/09-website-hero-unbranded.png";
 import countdownScreenshot from "../assets/10-website-countdown-quick-start.png";
+import popOutScreenshot from "../assets/11-eggs-pop-out-dark.png";
 import authorLogo from "../assets/jiri-polasek.png";
 
 const heroBackground = await getImage({ src: wallpaper, width: 1440, format: "webp", quality: 86 });
@@ -56,9 +57,17 @@ const stateExamples = [
               <Screenshot src={heroScreenshot} crop={[356, 127, 728, 302]} alt="The Timers page shows Eggs running, Focus paused, and Coffee finished." eager />
             </div>
           </div>
+          <div class="hero-pop-out">
+            <img
+              src={popOutScreenshot.src}
+              width={popOutScreenshot.width}
+              height={popOutScreenshot.height}
+              alt="Eggs countdown pop-out showing 5 minutes and 10 seconds remaining, with reset, pause, and more actions."
+            />
+          </div>
         </div>
         <figcaption>
-          <span>Command Palette and its Dock</span>
+          <span>Command Palette, its Dock, and the Eggs pop-out</span>
           <a href={withBase("preview/")}>See all screenshots</a>
         </figcaption>
       </figure>
@@ -158,28 +167,52 @@ const stateExamples = [
     </div>
   </section>
 
+  <section class="wrap section release-features" aria-label="Features in Timers 0.4.0 and later">
+    <article>
+      <h2 id="version-heading">Pop out a timer or stopwatch</h2>
+      <p>Open a resizable window from Command Palette or the Dock. Keep it always on top or switch to full screen.</p>
+      <a href={withBase("support/#pop-out-windows")}>How to open a pop-out window</a>
+    </article>
+    <article>
+      <h2>Use Timers from a terminal</h2>
+      <p>Start countdowns, record laps, and use JSON output in scripts.</p>
+      <code class="command-example">cmdpal-timers timer start "Eggs 7m"</code>
+      <a href={site.cliGuide}>Command-line reference</a>
+    </article>
+    <p class="release-requirement">These features require Timers 0.4.0 or later.</p>
+  </section>
+
   <section class="wrap section install" id="install" aria-labelledby="install-heading">
     <div class="section-heading">
       <h2 id="install-heading">Install Timers</h2>
       <p>Requires <a href={site.powerToys}>Microsoft PowerToys</a> with Command Palette enabled.</p>
     </div>
-    <p class="availability">The first public release is planned for Microsoft Store and WinGet. You can build Timers from source today.</p>
     <div class="install-grid">
       <article class="install-option">
         <Icon name="store" />
         <h3>Microsoft Store</h3>
-        <p>Once released, search for <strong>Timers for Command Palette</strong> in the Microsoft Store.</p>
+        <div class="install-links">
+          <ms-store-badge
+            productid="9p32p0t1c3vx"
+            window-mode="full"
+            theme="auto"
+            size="large"
+            language="en-us"
+            animation="on"
+          ></ms-store-badge>
+          <a href={site.store}>Get Timers from the Microsoft Store</a>
+        </div>
       </article>
       <article class="install-option">
         <Icon name="terminal" size={24} />
         <h3>WinGet</h3>
-        <p>Use the package ID after the public release.</p>
-        <code class="install-command">{site.winget}</code>
+        <p>Install from the Microsoft Store source.</p>
+        <code class="command-example">{site.winget}</code>
       </article>
       <article class="install-option">
         <Icon name="branch" />
         <h3>GitHub</h3>
-        <p>Browse the source or check for signed x64 and ARM64 packages.</p>
+        <p>Download a signed MSIX for x64 or ARM64.</p>
         <div class="install-links">
           <a href={site.repository}>Source code</a>
           <a href={site.releases}>Releases</a>
@@ -197,6 +230,20 @@ const stateExamples = [
     <a href={site.repository} class="text-link">Say hello on GitHub <Icon name="arrowUpRight" size={18} /></a>
   </section>
 </Layout>
+
+<style>
+  ms-store-badge,
+  ms-store-badge::part(img) {
+    max-width: 100%;
+  }
+
+  ms-store-badge:not(:defined),
+  ms-store-badge:defined + a {
+    display: none;
+  }
+</style>
+
+<script is:inline type="module" src="https://get.microsoft.com/badge/ms-store-badge.bundled.js"></script>
 
 <script>
   const examples = document.querySelector(".state-examples");

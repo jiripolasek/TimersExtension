@@ -8,11 +8,15 @@ import laps from "../assets/04-stopwatch-laps.png";
 import dock from "../assets/05-timers-and-dock-wide.png";
 import home from "../assets/06-home-commands.png";
 import templates from "../assets/07-home-template-commands.png";
+import compactPopOut from "../assets/12-eggs-pop-out-compact.png";
+import maximizedPopOut from "../assets/13-eggs-pop-out-maximized.png";
 
 const screenshots = [
   { id: "dock", title: "Timers in the Dock", image: dock, alt: "The Timers list and a Dock with shortcuts for the list, a running timer, and a running stopwatch." },
   { id: "timers", title: "Timers and saved templates", image: timers, alt: "Focus is running, Eggs is paused, and Coffee is finished. Three templates appear below the timer list." },
   { id: "new-timer", title: "Create a countdown", image: newTimer, alt: "The New timer form in Command Palette." },
+  { id: "compact-pop-out", title: "Compact pop-out", image: compactPopOut, alt: "The Eggs timer in a small desktop window with 5 minutes and 13 seconds remaining." },
+  { id: "maximized-pop-out", title: "Maximized pop-out", image: maximizedPopOut, alt: "The maximized Eggs timer shows 5 minutes and 13 seconds remaining in large type, with playback controls along the bottom." },
   { id: "stopwatches", title: "Stopwatches", image: stopwatches, alt: "The Stopwatches list in Command Palette with running and finished entries." },
   { id: "laps", title: "Stopwatch laps", image: laps, alt: "A stopwatch detail page with lap and elapsed times." },
   { id: "home", title: "Commands on Home", image: home, alt: "Command Palette Home with Timers, Stopwatches, saved template shortcuts, and recent timer actions." },
@@ -23,12 +27,12 @@ const screenshots = [
 <Layout title="Screenshots | Timers for Command Palette" path="preview/">
   <section class="wrap document" aria-labelledby="screenshots-heading">
     <h1 id="screenshots-heading">Screenshots</h1>
-    <p class="document-intro">A closer look at countdowns, stopwatch laps, and the Command Palette Dock.</p>
+    <p class="document-intro">A closer look at countdowns, pop-out windows, stopwatch laps, and the Command Palette Dock.</p>
     <div class="gallery">
       {screenshots.map(({ id, title, image, alt }) => (
         <figure id={id} class:list={{ "gallery-wide": id === "dock" }}>
           <a href={image.src} aria-label={`Open full-size screenshot of ${title.toLowerCase()}`}>
-            <Image src={image} alt={alt} width={id === "dock" ? 1440 : 960} format="webp" quality={88} loading={id === "dock" ? "eager" : "lazy"} />
+            <Image src={image} alt={alt} width={id === "dock" ? 1440 : Math.min(image.width, 960)} format="webp" quality={88} loading={id === "dock" ? "eager" : "lazy"} />
           </a>
           <figcaption>{title}</figcaption>
         </figure>

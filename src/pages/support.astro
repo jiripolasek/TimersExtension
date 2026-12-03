@@ -12,10 +12,19 @@ import { site, withBase } from "../data/site";
     <p>Install <a href={site.powerToys}>PowerToys</a>, enable Command Palette in PowerToys Settings, then <a href={withBase("#install")}>install the extension</a>. Open Command Palette with <kbd>Win</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> and search for <strong>Timers</strong> or <strong>Stopwatches</strong>.</p>
 
     <h2>Start a countdown or stopwatch</h2>
-    <p>On Home or the Timers page, type <code>Tea 4m</code> to start a four-minute countdown. Type <code>until 15:30</code> to count down to the next occurrence of that local time. On the Stopwatches page, enter a name and select the start result. Press <kbd>Ctrl</kbd> + <kbd>L</kbd> on a running stopwatch to record a lap.</p>
+    <p>On Home or the Timers page, type <code>Eggs 7m</code> to start a seven-minute countdown. Type <code>until 15:30</code> to count down to the next occurrence of that local time. On the Stopwatches page, enter a name and select the start result. Press <kbd>Ctrl</kbd> + <kbd>L</kbd> on a running stopwatch to record a lap.</p>
+
+    <h2 id="alarm-ringing">Adjust alarm ringing</h2>
+    <p>In Timers 0.4.0 and later, audible alarms ring for up to 30 seconds by default, then pause. If the alarm is still pending after the pause, it rings once more for five seconds. In the extension settings, use <strong>Alarm ring duration</strong> to adjust the first ring or turn off <strong>Limit alarm ringing</strong>.</p>
 
     <h2>Add Timers to the Dock</h2>
     <p>Enable the Dock in Command Palette settings. Right-click the Dock, choose <strong>Edit Dock</strong>, then use the <strong>+</strong> button to add <strong>Active timers</strong> or <strong>Active stopwatches</strong>. Select <strong>Save</strong> to apply the changes. <a href={site.dockGuide}>Command Palette Dock guide</a>.</p>
+
+    <h2 id="pop-out-windows">Pop out a timer or stopwatch</h2>
+    <p>In Timers 0.4.0 and later, open the item’s menu in Command Palette or right-click its Dock item. Choose <strong>Show countdown window</strong> or <strong>Show stopwatch window</strong>. The window’s menu includes <strong>Always on top</strong> and <strong>Full screen</strong>.</p>
+
+    <h2>Use Timers from a terminal</h2>
+    <p>Starting with Timers 0.4.0, use <code>cmdpal-timers</code> or <code>jpsw-timers</code>. If Windows cannot find either command, check <strong>Manage app execution aliases</strong> in Windows Settings. <a href={site.cliGuide}>Command-line reference</a>.</p>
 
     <h2>Support and bug reports</h2>
     <p>For support, email <a href="mailto:support@jiripolasek.com">support@jiripolasek.com</a>.</p>

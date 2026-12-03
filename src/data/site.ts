@@ -6,10 +6,12 @@ export const site = {
   repository,
   issues: `${repository}/issues`,
   releases: `${repository}/releases`,
+  cliGuide: `${repository}/blob/master/docs/cli.md`,
   author: "https://jiripolasek.com",
   powerToys: "https://apps.microsoft.com/detail/XP89DCGQ3K6VLD",
   dockGuide: "https://learn.microsoft.com/en-us/windows/powertoys/command-palette/dock",
-  winget: "winget install -e --id JiriPolasek.TimersforCommandPalette",
+  store: "https://apps.microsoft.com/detail/9P32P0T1C3VX",
+  winget: "winget install --exact --id 9P32P0T1C3VX --source msstore",
 };
 
 export function withBase(path = "") {
